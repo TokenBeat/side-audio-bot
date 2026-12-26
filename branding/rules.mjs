@@ -85,6 +85,13 @@ export const rules = [
   { from: 'qwen-backend-runtime-', to: 'sideaudio-backend-runtime-' },
   { from: 'qwen-cockpit-', to: 'sideaudio-cockpit-' },
   { from: 'qwen-temperature-skills-', to: 'sideaudio-temperature-skills-' },
+  { from: 'qwen-acp-settings-', to: 'sideaudio-acp-settings-' },
+  { from: 'qwen-memcode-', to: 'sideaudio-memcode-' },
+  { from: 'qwen-tau', to: 'sideaudio-tau-' }, // 客服 benchmark 的 venv / harness 路径
+  // 浏览器冒烟测试的环境变量（上游新增，仅 scripts/test 使用）
+  { from: 'QWEN_BROWSER_', to: 'SIDE_AUDIO_BROWSER_' },
+  // 全大写显示名（x-omni 示例页眉）
+  { from: 'QWEN AUDIO AGENT', to: 'SIDE AUDIO BOT' },
 ];
 
 // 必须原样保留的片段（与 REBRAND.md §2.2 的"未替换"清单一一对应）。
@@ -130,6 +137,25 @@ export const keep = [
   /Application Support\/Qwen Audio(?! Agent)/g, // Electron 旧安装目录名（不带 Agent 后缀的形态），rebrand 保留
   // release-check 故意保留的上游仓库 URL（拆串拼接，只能整体保护）
   /LM\/qwen-audio-agent/g,
+  // ---- 上游 2.1–2.3 新增 ----
+  // A2A / MCP 元数据里的线上协议字段名（网关与后台适配器、示例之间互通，不可改；
+  // qwenAudioAgent* 是桌面桥，仍由规则替换，故排除）
+  /\bqwenAudio(?!Agent)[A-Z]\w*/g,
+  // Qwen Live 协议标识：事件名、导出函数、模块路径
+  /\bqwen-live[\w.-]*|qwenLiveUrl|createQwenLiveProtocol/g,
+  // 第三方开源组件 open-computer-use（桌面操作 helper）的仓库与 bundle id
+  /QwenLM\/open-computer-use|com\.qwenlm\.opencomputeruse/g,
+  // qwen4 系列模型 ID（computer slow model 等）
+  /qwen4(?:\\?\.\d+)?(?:-[a-z0-9.]+)*/g,
+  // omni 模型家族 ID / 文档 slug / 自定义音色夹具
+  /qwen-omni-[\w.-]+/g,
+  // 测试夹具标识，非品牌引用
+  /\b(?:ingest-qwen|task-qwen-race|qwen-session)\b/g,
+  /\b(?:qwenInstalled|installQwen|installAndConfigureQwen)\b/g, // 引导冒烟脚本里指向 Qwen Code 后端的变量名
+  /Qwen-only/g,
+  /\(\?:QWEN_\[A-Z_0-9\]\+/g, // docs-manual 测试里"禁止出现的前缀"正则本体
+  // 外部论文标题（arXiv 技术报告的引用名，不是本产品行文）
+  /Qwen-Audio-Agent Technical Report/g,
 ];
 
 // 这些路径整文件跳过文本替换：
