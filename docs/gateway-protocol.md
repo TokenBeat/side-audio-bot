@@ -40,8 +40,8 @@ model context, Task events, or logs.
 
 - Loopback access remains zero-config and the Gateway still binds to
   `127.0.0.1` by default.
-- Explicit `--lan` mode binds to `0.0.0.0` but advertises only the selected
-  physical-interface IPv4 `ws://` endpoint. It is for trusted LANs, never direct public exposure.
+- Explicit `--lan` mode opens an HTTPS/WSS listener on the selected LAN IPv4
+  address. The local HTTP control endpoint continues to use loopback.
 - Remote HTTP and WebSocket access requires either a configured access token or
   a revocable device token issued by the Gateway host.
 - A native Client sends `Authorization: Bearer <token>` in the WebSocket handshake.
@@ -54,17 +54,27 @@ model context, Task events, or logs.
   independent owners without changing GCP.
 
 The local operator can run `qwenaudio gateway pair` against a running Gateway.
-It directly creates one short, browser-compatible connection code containing the exact Gateway
-endpoint and a revocable device token; the same code opens the WebUI. Device tokens are persisted
-only as SHA-256 hashes and plaintext credentials are shown once; a native remote Client does not need
-an HTTPS token exchange. The browser shell exchanges its fragment token for an HttpOnly cookie.
-Local management endpoints list and revoke devices. The one-time pairing endpoints remain as a
-compatibility path.
+In LAN mode this issues an expiring, single-use ticket. The mobile app exchanges it for a device
+token over HTTPS and verifies the scanned certificate fingerprint during pairing and on subsequent connections.
+For Tailnet and custom HTTPS endpoints the command creates a direct connection code containing
+the Gateway endpoint and a revocable device token. This code can also open the WebUI.
+Native clients using a direct code skip the HTTPS token exchange. The Gateway stores only
+SHA-256 hashes of device tokens and displays plaintext credentials once. The browser shell exchanges its fragment token for an HttpOnly cookie.
+Local management endpoints list and revoke devices.
 
 Host-management requests, including endpoint publication, device credential
 creation, and device administration, are outside the interactive GCP Session.
 They authenticate independently and never claim or replace the active Client
 lease.
+
+Automatic Task-result announcements are scoped to the current owner and session.
+Reconnecting to the same session can resume its pending notifications; opening a
+different session does not announce older-session results. Trusted host code may
+explicitly opt into cross-session notification claims after verifying the recipient.
+Personal identity mode shares one owner and assumes a single trusted user; session
+IDs are not an authentication boundary. Shared-device or telephone integrations must
+use separate authenticated owners for independent users and avoid reusing a
+conversation session across callers.
 
 ## 3. Connection and negotiation
 
@@ -403,6 +413,7 @@ The active Client uses the same WebSocket for runtime commands and queries. Each
 | Command | Direction | Meaning |
 |---|---|---|
 | `task.create` | C→G | Explicitly create an asynchronous Task without impersonating conversational user input |
+| `task.update` | C→G | Update a specified Task with `task_id` and `message.parts`; returns `task.update.result` with `status: accepted/duplicate` and a Task snapshot |
 | `task.get` / `task.list` | C→G | Read one Task or a bounded filtered Task snapshot |
 | `task.cancel` | C→G | Request cancellation of one Task; subsequent lifecycle events report the final state |
 | `permission.respond` | C→G | Resolve the currently pending authorization request |
@@ -450,6 +461,18 @@ to BackendPort. Grants are not persisted across Gateway restarts. Wire 7.0 repla
 This is the Client runtime control plane. Equivalent internal REST/SSE routes remain migration aliases until every first-party Client uses the WebSocket commands and replay path. REST remains appropriate for startup discovery, health, static configuration, and host-management operations that are not part of an active Client session.
 
 `task.create` is an explicit integration command, not the normal voice-chat path. Conversational requests still reach Task creation through the frontend Agent's tools, preserving its routing and acknowledgement behavior.
+
+`task.update` uses the same `tasks.commands` capability. Its `event_id` deduplicates admission
+within the retained Task record. Acceptance is not delivery or completion. The Task's optional
+`updates` list exposes `instruction`, `createdAt`, `status` (`queued`, `pending`, `delivered`,
+`failed`) and an optional `error`. A completed Task continued under the same ID has an incremented
+`revision`; private backend continuation tokens never appear in client snapshots.
+
+Backend input events may report `input.status: 'answered'` when the frontend model's
+`update_agent_task` tool forwards a natural-language reply; this is neither approval nor completion.
+The separate `task.input.respond` UI command still requires an explicit `action` (`accept`,
+`decline`, or `cancel`), resolving to `accepted`, `declined`, or `cancelled` respectively.
+The wire `task.update` command remains a work-update API, not a pending-input reply API.
 
 ### 5.5 Gateway state and presentation
 
@@ -504,6 +527,10 @@ Task replay or the Session Journal.
 | `task.input.respond` | C→G | User answer to a pending backend question |
 
 `response.done` means generation finished, not that the user heard the response. Delivery workflows that require audible confirmation use playback receipts.
+
+When a Client explicitly negotiates capabilities without `playback.receipts`, Gateway provides a generation-only fallback: assistant transcripts are displayed and ordinary conversation records are retained without waiting for playback acknowledgements. Generation completion releases generation-side scheduling; it never creates a synthetic `playback.ended` or confirms audible delivery. Automatic background-result notifications are not claimed for announcement and remain pending. Clients can still display task cards, query results, respond to permissions and cancel tasks. Workflows that require automatic spoken-delivery confirmation must use a Client with playback receipts.
+
+The notification restriction applies to audio Clients; explicitly text-only Clients retain their existing text-delivery confirmation. This fallback applies only to explicit capability negotiation. Legacy Clients retain their existing behavior; no new public field or event is introduced. Use a Gateway revision containing this fallback, since older implementations may still wait for receipts before advancing transcripts or scheduling.
 
 ### 5.7 Local mute and external capture ownership
 

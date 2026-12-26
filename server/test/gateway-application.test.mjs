@@ -2,11 +2,19 @@ import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { checkServerIdentity } from 'node:tls'
+import { setTimeout as delay } from 'node:timers/promises'
+import { selectLanAddress } from '../src/access/gateway-public-endpoint.mjs'
+import { createGatewayPairingCode, encodeGatewayPairingCode } from '../../shared/gateway/remote-access.mjs'
+import { gatewayWebSocketProtocols } from '../../shared/gateway/websocket-auth.mjs'
+import { pairMobileGateway, parseMobileGatewayProfile } from '../../mobile/src/mobile-profile.js'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import WebSocket, { WebSocketServer } from 'ws'
 import { createGatewayApplication } from '../src/app/gateway-application.mjs'
+import { createAgentClient } from '../src/backend/adapters/agent-client.mjs'
 import { GATEWAY_CLIENT_REVOKED_CLOSE_CODE } from '../../shared/protocol/gateway-client-protocol.mjs'
 import { GatewayClient } from '../../shared/gateway/client-sdk.mjs'
 import { decodeGatewayDirectConnection } from '../../shared/gateway/remote-access.mjs'
@@ -110,6 +118,40 @@ function disabledBackend() {
   }
 }
 
+test('Gateway stays ready and publishes model verification after real backend work', async t => {
+  let upstream = new Response('invalid_api_key gateway-model-test-key', { status: 401 })
+  const agent = createAgentClient({
+    protocol: 'llm',
+    backends: { llm: { baseUrl: 'https://model.example/v1', model: 'model', apiKey: 'gateway-model-test-key' } },
+    llmFetch: async () => upstream,
+  })
+  Object.defineProperty(agent, 'enabled', { value: true })
+  const application = createTestGatewayApplication({
+    agent,
+    config: { ...config, host: '127.0.0.1', port: 0, gatewayAccessToken: '', gatewayAccessKeys: '' },
+    parentPort: null, autoStart: false, frontendMcp: null, frontendOpenApi: null,
+  })
+  t.after(() => application.close())
+  application.start()
+  if (!application.server.listening) await once(application.server, 'listening')
+  const { port } = application.server.address()
+  const health = () => requestJson({ port, path: '/api/health' })
+  const run = id => application.services.backendRuntime.run({ instruction: 'Say hello' }, {
+    taskId: id, ownerId: 'model-check-owner',
+  })
+  assert.deepEqual((await health()).body.backend.modelVerification, { state: 'untested' })
+  await assert.rejects(run('unauthorized'), /401/)
+  const failed = await health()
+  assert.equal(failed.status, 200)
+  assert.equal(failed.body.ok, true)
+  assert.deepEqual(failed.body.backend.modelVerification, { state: 'failed', reason: 'credentials' })
+  assert.equal(JSON.stringify(failed.body).includes('gateway-model-test-key'), false)
+
+  upstream = Response.json({ choices: [{ message: { content: 'hello' } }] })
+  await run('authorized')
+  assert.deepEqual((await health()).body.backend.modelVerification, { state: 'verified' })
+})
+
 for (const shareClientAssets of [false, true]) {
   test(`Gateway serves only explicitly shared client skins (enabled=${shareClientAssets})`, async t => {
     const directory = mkdtempSync(join(tmpdir(), 'qwaudio-skin-ownership-'))
@@ -161,6 +203,78 @@ function customTaskAnnouncementRuntime() {
     progress: methods(['offer', 'remove', 'clear', 'flush', 'close']),
   }
 }
+
+test('LAN scan redeems once over HTTPS and the saved device reconnects over WSS', {
+  skip: process.env.QWA_TEST_LAN_TLS !== '1', timeout: 15000,
+}, async t => {
+  const host = selectLanAddress()
+  assert.ok(host, 'LAN TLS integration requires a reachable IPv4 interface')
+  const directory = mkdtempSync(join(tmpdir(), 'qwa-lan-scan-'))
+  const application = createTestGatewayApplication({
+    config: {
+      ...config, lan: true, tailnet: false, gatewayLanHost: host, port: 0,
+      stateDirectory: directory, dataDirectory: directory,
+      gatewayDeviceStatePath: join(directory, 'devices.json'),
+      gatewayAccessToken: '', gatewayAccessKeys: '',
+    },
+    parentPort: null, autoStart: false, publicEndpoint: undefined,
+    frontendMcp: null, frontendOpenApi: null,
+  })
+  t.after(async () => {
+    await application.close()
+    rmSync(directory, { recursive: true, force: true })
+  })
+  application.start()
+  if (!application.server.listening) await once(application.server, 'listening')
+  const { address, port } = application.server.address()
+  assert.equal(address, '127.0.0.1')
+  const publisher = application.services.publicEndpoint
+  while (publisher.status().state === 'starting') await delay(10)
+  assert.equal(publisher.status().state, 'ready', publisher.status().error?.message)
+  const ticket = await requestJson({ port, path: '/api/access/pairing-tickets', method: 'POST' })
+  assert.equal(ticket.status, 201)
+  const { gatewayUrl, code, expiresAt, fingerprint } = ticket.body
+  assert.equal(gatewayUrl, `https://${host}:${port}`)
+  assert.match(fingerprint, /^[0-9a-f]{64}$/u)
+  const scan = encodeGatewayPairingCode(createGatewayPairingCode({
+    gatewayUrl, pairingCode: code, expiresAt, fingerprint,
+  }))
+  const { cert: ca } = JSON.parse(readFileSync(join(directory, `lan-tls-${host}.json`)))
+  const tlsOptions = pin => ({
+    ca, agent: false,
+    checkServerIdentity: (name, cert) => checkServerIdentity(name, cert)
+      || (cert.fingerprint256.replaceAll(':', '').toLowerCase() === pin
+        ? undefined : new Error('Gateway fingerprint mismatch')),
+  })
+  const request = (url, body, pin, headers = {}) => new Promise((resolve, reject) => {
+    const req = httpsRequest(url, {
+      ...tlsOptions(pin), method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+    }, res => {
+      let json = ''
+      res.on('data', chunk => { json += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(json) }))
+    })
+    req.on('error', reject)
+    req.end(JSON.stringify(body))
+  })
+  await assert.rejects(pairMobileGateway(scan.replace(fingerprint, '0'.repeat(64)), { request }),
+    /fingerprint mismatch/u)
+  const profile = await pairMobileGateway(scan, { request })
+  await assert.rejects(pairMobileGateway(scan, { request }), { code: 'pairing_invalid' })
+  const management = await request(`${gatewayUrl}/api/access/pairing-tickets`, {}, fingerprint, {
+    authorization: `Bearer ${profile.accessToken}`, host: `127.0.0.1:${port}`,
+  })
+  assert.equal(management.status, 403, 'TLS clients must not acquire local management access')
+  const saved = parseMobileGatewayProfile(JSON.parse(JSON.stringify(profile)))
+  for (const current of [profile, saved]) {
+    const ws = new WebSocket(`wss://${host}:${port}/api/realtime?sessionId=lan-test`,
+      gatewayWebSocketProtocols(current.accessToken), tlsOptions(current.fingerprint))
+    await once(ws, 'open')
+    assert.equal(ws.protocol, 'qwaudio.gcp.v6')
+    ws.close()
+    await once(ws, 'close')
+  }
+})
 
 test('protects remote HTTP access and completes one-time device pairing', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'qwa-app-access-'))
@@ -297,18 +411,41 @@ test('protects remote HTTP access and completes one-time device pairing', async 
     },
   })
   assert.equal(browserAuthenticated.status, 200)
-  const directSocket = new WebSocket(
-    `ws://127.0.0.1:${port}/api/realtime?sessionId=direct-device`,
-    {
+  const nativeOrigins = ['https://qwaudio.local', 'capacitor://qwaudio.local']
+  async function expectOriginDenied(origin, token, status) {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/realtime`, {
       headers: {
         Host: 'gateway.example.test',
-        Authorization: `Bearer ${direct.access_token}`,
-        Origin: 'https://qwaudio.local',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Origin: origin,
       },
-    },
-  )
-  await once(directSocket, 'open')
-  const directClosed = once(directSocket, 'close')
+    })
+    t.after(() => socket.terminate())
+    await assert.rejects(once(socket, 'open'), {
+      message: `Unexpected server response: ${status}`,
+    })
+  }
+  for (const origin of nativeOrigins) {
+    await expectOriginDenied(origin, undefined, 401)
+    // A valid static key is not a Gateway-issued native device identity.
+    await expectOriginDenied(origin, accessToken, 403)
+  }
+  const directClosed = []
+  for (const [index, origin] of nativeOrigins.entries()) {
+    const directSocket = new WebSocket(
+      `ws://127.0.0.1:${port}/api/realtime?sessionId=direct-device-${index}`,
+      {
+        headers: {
+          Host: 'gateway.example.test',
+          Authorization: `Bearer ${direct.access_token}`,
+          Origin: origin,
+        },
+      },
+    )
+    t.after(() => directSocket.terminate())
+    await once(directSocket, 'open')
+    directClosed.push(once(directSocket, 'close'))
+  }
   const directRevoked = await requestJson({
     port,
     path: `/api/access/devices/${issued.body.device.id}`,
@@ -316,7 +453,9 @@ test('protects remote HTTP access and completes one-time device pairing', async 
     headers: { Host: `127.0.0.1:${port}` },
   })
   assert.equal(directRevoked.status, 204)
-  assert.equal((await directClosed)[0], GATEWAY_CLIENT_REVOKED_CLOSE_CODE)
+  for (const [closeCode] of await Promise.all(directClosed)) {
+    assert.equal(closeCode, GATEWAY_CLIENT_REVOKED_CLOSE_CODE)
+  }
   const directDeniedAfterRevocation = await requestJson({
     port,
     path: '/api/health',
@@ -377,18 +516,27 @@ test('protects remote HTTP access and completes one-time device pairing', async 
   })
   assert.equal(replay.status, 401)
 
-  const remoteSocket = new WebSocket(
-    `ws://127.0.0.1:${port}/api/realtime?sessionId=paired-device`,
-    {
-      headers: {
-        Host: 'gateway.example.test',
-        Authorization: `Bearer ${paired.body.access_token}`,
-        Origin: 'https://qwaudio.local',
+  for (const origin of [
+    'null', 'capacitor://attacker.example', 'capacitor://qwaudio.local/path',
+  ]) {
+    await expectOriginDenied(origin, paired.body.access_token, 403)
+  }
+  const remoteClosed = []
+  for (const [index, origin] of nativeOrigins.entries()) {
+    const remoteSocket = new WebSocket(
+      `ws://127.0.0.1:${port}/api/realtime?sessionId=paired-device-${index}`,
+      {
+        headers: {
+          Host: 'gateway.example.test',
+          Authorization: `Bearer ${paired.body.access_token}`,
+          Origin: origin,
+        },
       },
-    },
-  )
-  await once(remoteSocket, 'open')
-  const remoteClosed = once(remoteSocket, 'close')
+    )
+    t.after(() => remoteSocket.terminate())
+    await once(remoteSocket, 'open')
+    remoteClosed.push(once(remoteSocket, 'close'))
+  }
   const revoked = await requestJson({
     port,
     path: '/api/access/devices/phone-one',
@@ -396,8 +544,9 @@ test('protects remote HTTP access and completes one-time device pairing', async 
     headers: { Host: `127.0.0.1:${port}` },
   })
   assert.equal(revoked.status, 204)
-  const [closeCode] = await remoteClosed
-  assert.equal(closeCode, GATEWAY_CLIENT_REVOKED_CLOSE_CODE)
+  for (const [closeCode] of await Promise.all(remoteClosed)) {
+    assert.equal(closeCode, GATEWAY_CLIENT_REVOKED_CLOSE_CODE)
+  }
 
   const deniedAfterRevocation = await requestJson({
     port,
@@ -1532,4 +1681,45 @@ test('wires rolling summary and preference learning when enabled', async () => {
   } finally {
     await app.close()
   }
+})
+
+test('health client-input capability uses authenticated owner scope and local aggregation', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-input-health-'))
+  const tokens = ['input-health-user-one-token-over-24-chars', 'input-health-user-two-token-over-24-chars']
+  const application = createTestGatewayApplication({
+    config: { ...config, host: '127.0.0.1', port: 0, webSearchProvider: 'none', webSearchMcpUrl: '',
+      gatewayAccessToken: '', gatewayAccessKeys: JSON.stringify(tokens.map((token, index) => ({ token, owner_id: `user_${index + 1}` }))),
+      gatewayDeviceStatePath: join(directory, 'devices.json'),
+    }, parentPort: null, autoStart: false, frontendMcp: null, frontendOpenApi: null,
+  })
+  t.after(async () => { await application.close(); rmSync(directory, { recursive: true, force: true }) })
+  const calls = []
+  application.services.realtimeGateway.inputStatus = ({ ownerId } = {}) => {
+    calls.push(ownerId)
+    const states = [
+      { clientType: 'cli', inputEnabled: false, inputSuspended: false, inputActive: false },
+      { clientType: 'web', inputEnabled: true, inputSuspended: false, inputActive: true },
+    ]
+    const clients = ownerId === undefined ? states : [states[ownerId === 'user_1' ? 0 : 1]]
+    return { clients, inputEnabled: clients.some(client => client.inputEnabled), inputActive: clients.some(client => client.inputActive) }
+  }
+  application.start()
+  if (!application.server.listening) await once(application.server, 'listening')
+  const { port } = application.server.address()
+  const denied = await requestJson({ port, path: '/api/health', headers: { Host: 'gateway.example.test' } })
+  assert.equal(denied.status, 401)
+  assert.deepEqual(calls, [])
+  for (let index = 0; index < tokens.length; index++) {
+    const response = await requestJson({ port, path: '/api/health?ownerId=user_other',
+      headers: { Host: 'gateway.example.test', Authorization: `Bearer ${tokens[index]}` } })
+    assert.equal(response.status, 200)
+    assert.ok(response.body.capabilities.includes('input.client-status'))
+    assert.equal(response.body.protocolVersion, '5.10.0')
+    assert.equal(response.body.voiceInput.clients.length, 1)
+    assert.equal(response.body.voiceInput.inputEnabled, index === 1)
+    assert.equal(calls.at(-1), `user_${index + 1}`)
+  }
+  const local = await requestJson({ port, path: '/api/health', headers: { Host: `127.0.0.1:${port}` } })
+  assert.equal(local.body.voiceInput.clients.length, 2)
+  assert.equal(calls.at(-1), undefined)
 })

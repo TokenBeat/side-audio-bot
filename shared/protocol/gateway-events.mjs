@@ -15,6 +15,32 @@ export const GatewayEventEnvelopeSchema = z.object({
   type: z.string().min(1),
 }).passthrough()
 
+// Optional, numeric-only client observations. Invalid diagnostics must not
+// invalidate a real playback receipt or leak arbitrary client data into logs.
+const AudioDiagnosticNumber = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const AudioDiagnosticCount = AudioDiagnosticNumber.int()
+export const GatewayAudioPlaybackDiagnosticsSchema = z.object({
+  chunkCount: AudioDiagnosticCount.optional(),
+  pcmDurationMs: AudioDiagnosticNumber.optional(),
+  maxReceiveGapMs: AudioDiagnosticNumber.optional(),
+  startDelayMs: AudioDiagnosticNumber.optional(),
+  maxScheduledAheadMs: AudioDiagnosticNumber.optional(),
+  scheduleGapCount: AudioDiagnosticCount.optional(),
+  maxScheduleGapMs: AudioDiagnosticNumber.optional(),
+  contextSuspensionCount: AudioDiagnosticCount.optional(),
+  underrunCount: AudioDiagnosticCount.optional(),
+})
+
+export function normalizeAudioPlaybackDiagnostics(value) {
+  const parsed = GatewayAudioPlaybackDiagnosticsSchema.safeParse(value)
+  return parsed.success && Object.keys(parsed.data).length ? parsed.data : undefined
+}
+
+const OptionalAudioDiagnosticsSchema = z.preprocess(
+  normalizeAudioPlaybackDiagnostics,
+  GatewayAudioPlaybackDiagnosticsSchema.optional(),
+)
+
 export const GatewayArtifactPartSchema = z.union([
   z.object({
     text: z.string(),
@@ -85,7 +111,7 @@ export const GatewayAuthorizationSchema = z.object({
 export const GatewayInputRequestSchema = z.object({
   id: z.string().min(1),
   taskId: z.string().nullable(),
-  status: z.enum(['pending', 'accepted', 'declined', 'cancelled']),
+  status: z.enum(['pending', 'answered', 'accepted', 'declined', 'cancelled']),
   kind: z.enum(['input', 'authorization']),
   mode: z.enum(['text', 'form', 'url']),
   prompt: z.string().min(1),
@@ -130,6 +156,7 @@ export const GatewayTaskSchema = z.object({
   seriesId: z.string().min(1).optional(),
   parentTaskId: z.string().nullable().optional(),
   objective: z.string(),
+  revision: z.number().int().nonnegative().optional(),
   ownerId: z.string().optional(),
   sessionId: z.string().optional(),
   turnId: z.string().nullable().optional(),
@@ -142,6 +169,12 @@ export const GatewayTaskSchema = z.object({
   message: z.string().nullable().optional(),
   artifacts: z.array(GatewayArtifactSchema).optional(),
   activity: z.array(GatewayActivitySchema).optional(),
+  updates: z.array(z.object({
+    instruction: z.string(),
+    status: z.enum(['queued', 'pending', 'delivered', 'failed']),
+    createdAt: z.number(),
+    error: z.string().optional(),
+  })).max(100).optional(),
   delegation: z.unknown().optional(),
   authorization: GatewayAuthorizationSchema.nullable().optional(),
   inputRequest: GatewayInputRequestSchema.nullable().optional(),
@@ -211,13 +244,16 @@ const GatewayClientPayloadSchemas = Object.freeze({
   [GatewayClientEvent.INPUT_MESSAGE]: GatewayInputMessagePayloadSchema,
   [GatewayClientEvent.PLAYBACK_STARTED]: z.object({
     responseId: z.string().min(1),
+    audioDiagnostics: OptionalAudioDiagnosticsSchema,
   }).passthrough(),
   [GatewayClientEvent.PLAYBACK_ENDED]: z.object({
     responseId: z.string().min(1),
+    audioDiagnostics: OptionalAudioDiagnosticsSchema,
   }).passthrough(),
   [GatewayClientEvent.PLAYBACK_CANCELLED]: z.object({
     responseId: z.string().min(1),
     reason: z.string().optional(),
+    audioDiagnostics: OptionalAudioDiagnosticsSchema,
   }).passthrough(),
 })
 
@@ -226,6 +262,8 @@ const GatewayVoicePayloadSchemas = Object.freeze({
     inputSampleRate: z.number().int().positive(),
     provider: z.string().min(1).optional(),
     providerLabel: z.string().min(1).optional(),
+    interruptionPlaysOut: z.boolean().optional(),
+    pacedOutputAudio: z.boolean().optional(),
   }).passthrough(),
   [GatewayServerEvent.VOICE_CONNECTION]: z.object({
     state: z.string().min(1),

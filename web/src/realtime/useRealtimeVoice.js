@@ -26,11 +26,15 @@ import {
   pcmBase64,
 } from './audio.js'
 import { createMicrophoneAudioWorkletNode } from './microphone-audio-worklet.js'
+import { createPlaybackAudioDiagnostics } from './audio-diagnostics.js'
 import {
   createMicrophoneCaptureLifecycle,
   microphoneErrorKind,
 } from './microphone-capture.js'
-import { confirmTrackedPlaybackStart } from './playback-lifecycle.js'
+import {
+  confirmTrackedPlaybackStart,
+  createPlaybackOutputFollow,
+} from './playback-lifecycle.js'
 import { t } from '../i18n.js'
 import {
   createGatewayWebSocket,
@@ -48,6 +52,29 @@ const microphoneAudioWorkletProcessorUrl = new URL(
 
 export function acceptsVoiceState(event, currentTurnId) {
   return acceptsGatewayVoiceState(event, currentTurnId)
+}
+
+// The user speaking stops playback, unless the frontend's model finishes the speech it already generated.
+export function stopsPlaybackOnVoiceState(event, currentTurnId, interruptionPlaysOut = false) {
+  return event?.type === GatewayServerEvent.VOICE_STATE
+    && acceptsVoiceState(event, currentTurnId)
+    && event.state === 'listening'
+    && !interruptionPlaysOut
+}
+
+// A remote Gateway, or a frontend whose speech arrives at playback speed, plays from a reserve.
+export function buffersPlayback(remoteGateway, pacedOutputAudio = false) {
+  return remoteGateway || pacedOutputAudio
+}
+
+// A playback cursor is a time on the AudioContext it was scheduled on: a replaced
+// context, as after the desktop sleeps, starts its timeline again at zero.
+export function playbackCursorOn(playback, context) {
+  if (playback.context !== context) {
+    playback.context = context
+    playback.cursor = 0
+  }
+  return playback.cursor
 }
 
 export function visualVoiceState(state) {
@@ -254,6 +281,10 @@ export default function useRealtimeVoice({
     String(configuredClientInstanceId || '').trim() || crypto.randomUUID(),
   )
   const inputSampleRate = useRef(DEFAULT_INPUT_RATE)
+  // From voice.ready: the frontend's model finishes the speech it already generated when interrupted.
+  const interruptionPlaysOutRef = useRef(false)
+  // From voice.ready: the frontend's speech arrives at playback speed.
+  const pacedOutputAudioRef = useRef(false)
   const clientStatesSignature = [...new Set(
     (Array.isArray(clientStates) ? clientStates : [])
       .filter(state => typeof state === 'string' && state),
@@ -265,6 +296,8 @@ export default function useRealtimeVoice({
   const manualInputPendingRef = useRef(false)
   const manualInputTurnRef = useRef('')
   const manualInputTimerRef = useRef(null)
+  const playbackDiagnosticsRef = useRef(null)
+  if (!playbackDiagnosticsRef.current) playbackDiagnosticsRef.current = createPlaybackAudioDiagnostics()
   const playbackRef = useRef({
     cursor: 0,
     sources: [],
@@ -308,6 +341,7 @@ export default function useRealtimeVoice({
     }
     if (!audioRef.current || audioRef.current.state === 'closed') {
       audioRef.current = new AudioContext()
+      playbackDiagnosticsRef.current.setContext(audioRef.current)
     }
     audioRef.current.resume().catch(reason => {
       setError(reason?.message || t('语音播放没有成功启用，请再点一次开启语音'))
@@ -323,10 +357,9 @@ export default function useRealtimeVoice({
       // GatewayClient owns the wire envelope and supplies event_id for every
       // client event. Keeping that responsibility in the SDK prevents audio,
       // microphone, playback, and lifecycle events from drifting out of GCP.
-      socket.send(event.type === GatewayClientEvent.SLEEP && socket.supports?.(GatewayClientCapability.CLIENT_PRESENCE)
+      return socket.send(event.type === GatewayClientEvent.SLEEP && socket.supports?.(GatewayClientCapability.CLIENT_PRESENCE)
         ? { type: GatewayClientProtocolEvent.CLIENT_PRESENCE_UPDATE, state: 'sleeping' }
-        : event)
-      return true
+        : event) !== false
     } catch {
       return false
     }
@@ -366,10 +399,15 @@ export default function useRealtimeVoice({
 
   const sendPlaybackEvent = useCallback((type, responseId, reason = '') => {
     if (responseId) {
+      const audioDiagnostics = playbackDiagnosticsRef.current.snapshot(responseId, {
+        started: type === GatewayClientEvent.PLAYBACK_STARTED,
+        complete: type === GatewayClientEvent.PLAYBACK_ENDED || type === GatewayClientEvent.PLAYBACK_CANCELLED,
+      })
       sendSocketEvent({
         type,
         responseId,
         ...(reason ? { reason } : {}),
+        ...(audioDiagnostics ? { audioDiagnostics } : {}),
       })
     }
   }, [sendSocketEvent])
@@ -400,6 +438,7 @@ export default function useRealtimeVoice({
       }
     })
     playback.queue?.reset?.()
+    playbackDiagnosticsRef.current.reset()
     playbackRef.current = {
       cursor: 0,
       sources: [],
@@ -537,7 +576,7 @@ export default function useRealtimeVoice({
       // Remote playback has already accumulated real PCM in its jitter queue.
       // This small Web Audio lead is only for stable source scheduling.
       const leadSeconds = audioSchedulingLeadSeconds()
-      start = Math.max(context.currentTime + leadSeconds, playback.cursor)
+      start = Math.max(context.currentTime + leadSeconds, playbackCursorOn(playback, context))
       playback.cursor = start + buffer.duration
       playback.sources.push(source)
       if (responseId) {
@@ -598,6 +637,11 @@ export default function useRealtimeVoice({
     }
     try {
       source.start(start)
+      playbackDiagnosticsRef.current.scheduled(responseId, {
+        start,
+        end: playback.cursor,
+        currentTime: context.currentTime,
+      })
     } catch (reason) {
       playback.sources = playback.sources.filter(item => item !== source)
       failPlayback(responseId, reason)
@@ -624,10 +668,13 @@ export default function useRealtimeVoice({
       return
     }
     const playback = playbackRef.current
+    playbackDiagnosticsRef.current.setContext(context)
+    playbackDiagnosticsRef.current.receive(responseId, item.duration)
     if (!playback.queue) {
       playback.queue = createPcmPlaybackQueue({
-        remote: gatewayTransportIsRemote(),
+        remote: buffersPlayback(gatewayTransportIsRemote(), pacedOutputAudioRef.current),
         onFlush: items => items.forEach(scheduleAudioItem),
+        onUnderrun: id => playbackDiagnosticsRef.current.underrun(id),
       })
     }
     playback.queue.push(item, {
@@ -653,6 +700,13 @@ export default function useRealtimeVoice({
       if (event.type === GatewayServerEvent.VOICE_READY) environmentState.setReady(true)
       if (event.type === GatewayServerEvent.VOICE_CONNECTION && event.state !== 'connected') {
         environmentState.setReady(false)
+      }
+      if (event.type === GatewayServerEvent.VOICE_READY) interruptionPlaysOutRef.current = event.interruptionPlaysOut === true
+      if (event.type === GatewayServerEvent.VOICE_READY && pacedOutputAudioRef.current !== (event.pacedOutputAudio === true)) {
+        pacedOutputAudioRef.current = event.pacedOutputAudio === true
+        // A queue built for the other pacing plays what it holds; the next chunk builds the right one.
+        playbackRef.current.queue?.finish?.()
+        playbackRef.current.queue = null
       }
       if (event.type === GatewayServerEvent.VOICE_READY && event.inputSampleRate) {
         inputSampleRate.current = event.inputSampleRate
@@ -684,11 +738,7 @@ export default function useRealtimeVoice({
       if (releasesManualInputGuard(event, manualInputTurnRef.current)) {
         releaseManualInputGuard()
       }
-      if (
-        event.type === GatewayServerEvent.VOICE_STATE
-        && acceptsVoiceState(event, currentTurnId.current)
-        && event.state === 'listening'
-      ) {
+      if (stopsPlaybackOnVoiceState(event, currentTurnId.current, interruptionPlaysOutRef.current)) {
         stopPlayback('user_interruption')
       }
       if (event.type === GatewayServerEvent.PLAYBACK_CLEAR) {
@@ -857,6 +907,15 @@ export default function useRealtimeVoice({
   useEffect(() => {
     if (outputMuted) stopPlayback()
   }, [outputMuted, stopPlayback])
+
+  useEffect(() => {
+    const outputFollow = createPlaybackOutputFollow({
+      mediaDevices: globalThis.navigator?.mediaDevices,
+      getContext: () => audioRef.current,
+    })
+    outputFollow.start()
+    return () => outputFollow.stop()
+  }, [])
 
   useEffect(() => {
     pendingManualInputsRef.current = []
@@ -1061,16 +1120,19 @@ export default function useRealtimeVoice({
     if (!suspended) return
     const audio = audioRef.current
     audioRef.current = null
+    playbackDiagnosticsRef.current.reset()
     audio?.close()
   }, [suspended])
 
   useEffect(() => () => {
+    playbackDiagnosticsRef.current.reset()
     audioRef.current?.close()
     audioRef.current = null
   }, [])
 
+  // A frontend whose model finishes the speech it already generated plays it out, then stops.
   const interrupt = () => {
-    stopPlayback('user_interruption')
+    if (!interruptionPlaysOutRef.current) stopPlayback('user_interruption')
     sendSocketEvent({ type: 'interrupt' })
   }
 
@@ -1105,6 +1167,10 @@ export default function useRealtimeVoice({
     GatewayClientProtocolEvent.PERMISSION_RESPOND,
     { permission_id: permissionId, decision },
   ).then(result => result.permission), [requestGateway])
+  const respondToInput = useCallback((taskId, inputRequestId, response) => requestGateway(
+    GatewayClientProtocolEvent.INPUT_RESPOND,
+    { task_id: taskId, input_request_id: inputRequestId, ...response },
+  ).then(result => result.input), [requestGateway])
   const conversationHistory = useCallback(() => requestGateway(
     GatewayClientProtocolEvent.CONVERSATION_HISTORY,
   ).then(result => result.messages), [requestGateway])
@@ -1175,6 +1241,7 @@ export default function useRealtimeVoice({
     getTask,
     cancelTask,
     respondPermission,
+    respondToInput,
     conversationHistory,
   }
 }

@@ -1,6 +1,6 @@
 import { dirname, resolve } from 'node:path'
 import { OpenClawAcpDelegationAdapter } from './openclaw-delegation.mjs'
-import { writePrivateFile } from './private-file.mjs'
+import { writePrivateFile } from '../../private-file.mjs'
 import {
   baseEnvironment,
   clean,
@@ -122,8 +122,7 @@ export const openClawBackendDriver = {
       },
       defaultDelegationTitle: 'OpenClaw 项目任务',
       sessionInstructions: [
-        'When the current request explicitly requires a new or previous',
-        'project Session, use OpenClaw native Session tools:',
+        'OpenClaw native Session tools:',
         'sessions_spawn to create work, sessions_list to locate prior Sessions,',
         'sessions_send to continue one, and sessions_history for status.',
       ].join(' '),

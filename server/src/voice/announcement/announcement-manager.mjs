@@ -6,6 +6,9 @@ import {
 } from '../../delivery/gateway-system-event.mjs'
 import { RealtimeAgentDeliveryRuntime } from '../realtime-agent-delivery-runtime.mjs'
 
+const RESULT_ENVELOPE_OPEN = '<background_work_result>'
+const RESULT_ENVELOPE_CLOSE = '</background_work_result>'
+
 function isReminderDue(item) {
   return item?.event === GatewaySystemEvent.REMINDER_DUE
 }
@@ -31,7 +34,7 @@ function formatAnnouncements(announcements) {
   return formatWorkResults(announcements)
 }
 
-function announcementDelivery(batch) {
+function announcementDelivery(batch, maxChars) {
   const correlation = {
     turnId: batch.deliveryTurnId,
     taskId: batch.taskIds.length === 1 ? batch.taskIds[0] : null,
@@ -54,11 +57,15 @@ function announcementDelivery(batch) {
       },
     )
   }
+  const speechText = batch.announcements.map(item => item.status === 'completed'
+    ? item.result || '任务已完成。'
+    : item.error || '任务未完成。').join('\n')
   return createAgentDelivery({
     id: `task_result_${batch.deliveryTurnId}`,
     mode: 'respond',
     origin: 'announcement',
-    text: formatWorkResults(batch.announcements),
+    text: truncateResult(formatWorkResults(batch.announcements), maxChars),
+    presentation: { speechText: truncateResult(speechText, maxChars) },
     correlation,
   })
 }
@@ -138,6 +145,7 @@ export class AnnouncementManager {
       kind: task.kind,
       objective: task.objective,
       result: task.result,
+      updates: task.updates,
       completedAt: task.completedAt,
       scheduledAt: task.schedule?.at,
       recurrence: task.schedule?.recurrence,
@@ -371,27 +379,19 @@ export class AnnouncementManager {
     this.ensureLeaseRenewal()
     this.delivering = true
     try {
-      const formattedText = formatAnnouncements(batch.announcements)
-      // Gateway protocol envelopes must remain structurally complete. Their
-      // fields are bounded by the central event definition before this point.
-      const eventText = batch.announcements.every(isReminderDue)
-        ? formattedText
-        : truncateResult(formattedText, this.resultContextMaxChars)
-      const delivery = announcementDelivery(batch)
-      const boundedDelivery = eventText === delivery.text
-        ? delivery
-        : createAgentDelivery({ ...delivery, text: eventText })
+      const delivery = announcementDelivery(batch, this.resultContextMaxChars)
       const outcome = this.announceIntoContext
         ? await this.deliveryRuntime.deliver(
-            boundedDelivery,
+            delivery,
             { injectContext: !batch.contextInjected },
           )
         : await frontend.speak(
             batch.announcements.every(isReminderDue)
               ? batch.announcements.map(item => item.objective).join('\n')
-              : eventText,
+              : delivery.text,
             delivery.origin,
             delivery.correlation,
+            { speechText: delivery.presentation.speechText },
           )
       if (
         this.deliveryGeneration !== deliveryGeneration
@@ -464,23 +464,40 @@ export function formatWorkResults(announcements) {
     `task_id: ${item.taskId}`,
     `状态: ${item.status}`,
     item.objective ? `工作: ${item.objective}` : '',
+    ...(item.updates || []).filter(update => update.status === 'failed')
+      .slice(-3).map(update => `未确认应用的调整: ${update.instruction}\n原因: ${update.error || '投递失败'}`),
     item.status === 'completed'
       ? `结果: ${String(item.result || '').trim()}`
       : `错误: ${String(item.error || '').trim()}`,
   ].filter(Boolean).join('\n'))
   return [
+    RESULT_ENVELOPE_OPEN,
     '以下是你先前异步执行工作的最终更新，不是用户的新请求。请作为自己的工作结果自然告知用户，不要提后台 Agent、协议或 Task，也不要读出 task_id。',
     ...blocks.map(block => `\n${block}`),
+    RESULT_ENVELOPE_CLOSE,
   ].join('\n')
 }
 
-export function truncateResult(value, maxChars) {
-  const text = String(value || '').trim()
-  const limit = Math.max(1, Number(maxChars) || 1)
+function truncatePlainResult(text, limit) {
   const characters = Array.from(text)
   if (characters.length <= limit) return text
   const suffix = '\n…（事件内容过长，已截断；完整结果仍保留在任务记录中）'
   const suffixLength = Array.from(suffix).length
   if (limit <= suffixLength) return characters.slice(0, limit).join('')
   return `${characters.slice(0, limit - suffixLength).join('')}${suffix}`
+}
+
+export function truncateResult(value, maxChars) {
+  const text = String(value || '').trim()
+  const limit = Math.max(1, Number(maxChars) || 1)
+  const prefix = `${RESULT_ENVELOPE_OPEN}\n`
+  const suffix = `\n${RESULT_ENVELOPE_CLOSE}`
+  if (text.startsWith(prefix) && text.endsWith(suffix)) {
+    const bodyLimit = limit - Array.from(prefix).length - Array.from(suffix).length
+    if (bodyLimit > 0) {
+      const body = text.slice(prefix.length, -suffix.length)
+      return `${prefix}${truncatePlainResult(body, bodyLimit)}${suffix}`
+    }
+  }
+  return truncatePlainResult(text, limit)
 }

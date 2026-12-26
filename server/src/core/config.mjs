@@ -4,6 +4,7 @@ import {
   loadRuntimeEnvironment,
 } from '../../../shared/runtime-environment.mjs'
 import { defaultBackendWorkspace } from '../../../shared/runtime-paths.mjs'
+import { backendVoiceReuse, voiceReuseBackend, voiceReuseMarkerFromEnvironment } from '../../../shared/backend/voice-reuse.mjs'
 import {
   backendDefinition,
   backendNames,
@@ -14,11 +15,6 @@ import {
 import {
   resolveRealtimeFrontendConfiguration,
 } from '../../../shared/realtime-provider-catalog.mjs'
-import {
-  REALTIME_PROVIDERS,
-  realtimeSettingsFromEnvironment,
-  realtimeSettingsConnection,
-} from '../../../shared/realtime-provider-definitions.mjs'
 import {
   normalizeMemoryProviderSelection,
 } from '../../../shared/memory-provider-catalog.mjs'
@@ -65,6 +61,21 @@ export function resolveDisabledFrontendTools(env = process.env) {
     ...(!featureEnabled(env.QWEN_AUDIO_RECALL_TOOL_ENABLED)
       ? ['recall'] : []),
   ]
+}
+
+// GPT-Live 1 timing overrides in milliseconds; a key left unset keeps the
+// adapter's default. The floor keeps an idle timer from never ending a turn.
+const GPT_LIVE_1_TIMING_SETTINGS = Object.freeze({
+  outputIdleMs: 'GPT_LIVE_1_OUTPUT_IDLE_MS',
+  wordGapMs: 'GPT_LIVE_1_WORD_GAP_MS',
+  inputSegmentGapMs: 'GPT_LIVE_1_INPUT_SEGMENT_GAP_MS',
+  inputIdleMs: 'GPT_LIVE_1_INPUT_IDLE_MS',
+})
+
+export function resolveGptLive1Timing(env = process.env) {
+  return Object.fromEntries(Object.entries(GPT_LIVE_1_TIMING_SETTINGS)
+    .map(([key, name]) => [key, numberSetting(env[name], undefined, { min: 100, max: 10_000 })])
+    .filter(([, value]) => value !== undefined))
 }
 
 export function resolveBackendWorkspace(
@@ -116,25 +127,36 @@ export function resolveBackendModels(env = process.env) {
   ).trim()
   const common = configured.toLowerCase() === 'auto' ? '' : configured
   const name = backendModelName(common)
+  const reuseId = voiceReuseBackend(voiceReuseMarkerFromEnvironment(env))
+  const reuse = backendVoiceReuse(reuseId, env)
   return {
     common,
-    openCode: common ? `alibaba-cn/${name}` : '',
-    openClaw: common ? `bailian/${name}` : '',
+    openCode: common ? `${(reuseId === 'opencode' ? reuse?.provider : '') || 'alibaba-cn'}/${name}` : '',
+    openClaw: common ? `${reuse && reuseId === 'openclaw' && reuse.voiceProvider !== 'dashscope' ? reuse.managedProvider : 'bailian'}/${name}` : '',
     qoder: common,
     qwen: common,
-    minimax: common,
+    minimax: reuse && reuseId === 'minimax' ? `custom_provider:${reuse.managedProvider}/${name}` : common,
     kimi: common,
-    hermes: common,
-    codeBuddy: common,
+    hermes: reuse && reuseId === 'hermes' ? '' : common,
+    codeBuddy: reuse && reuseId === 'codebuddy' ? `custom-local:${name}` : common,
     codex: common,
     claude: common,
-    deepSeekHarness: String(
-      env.DEEPSEEK_HARNESS_MODEL || '',
+    deepSeekHarness: reuse && reuseId === 'deepseek' ? JSON.stringify([reuse.managedProvider, name]) : String(
+      common || env.DEEPSEEK_HARNESS_MODEL || '',
     ).trim(),
-    pi: common,
+    pi: reuse && reuseId === 'pi' ? `${reuse.managedProvider}/${name}` : common,
     muse: common,
     acp: common,
+    llm: common,
   }
+}
+
+function defaultLlmBaseUrl(env = process.env) {
+  if (String(env.OPENAI_API_KEY || '').trim()
+    && !String(env.DASHSCOPE_API_KEY || '').trim()) {
+    return 'https://api.openai.com/v1'
+  }
+  return 'https://dashscope.aliyuncs.com/compatible-mode/v1'
 }
 
 const configuredAgentProtocol = normalizeBackendProtocol(
@@ -159,6 +181,8 @@ const backendOwnership = configuredAgentProtocol
     })
   : 'owned'
 const backendModels = resolveBackendModels()
+const reusedCodex = backendVoiceReuse('codex', process.env)
+const reusedLlm = backendVoiceReuse('llm', process.env)
 const museArgs = resolveCommandArgs(process.env.MUSE_CODE_ARGS, 'MUSE_CODE_ARGS')
 const museConfiguredWorkspace = String(
   process.env.MUSE_CODE_WORKSPACE || '',
@@ -169,10 +193,10 @@ const museWorkspaceRoot = museConfiguredWorkspace
     ? museConfiguredWorkspace
     : resolve(root, museConfiguredWorkspace)
   : museHostWorkspace
-const managedOpenClawBailian = (
+const managedOpenClawModel = (
   configuredAgentProtocol === 'openclaw'
   && Boolean(backendModels.common)
-  && Boolean(process.env.DASHSCOPE_API_KEY)
+  && Boolean(process.env.DASHSCOPE_API_KEY || backendVoiceReuse('openclaw', process.env))
   && !process.env.OPENCLAW_CONFIG_PATH
 )
 const requestedBackendPermissionMode = String(
@@ -225,12 +249,6 @@ const frontendProfileConfiguration = resolveFrontendProfileConfiguration({
   baseDirectory: root,
 })
 
-const realtimeSettings = realtimeSettingsFromEnvironment(process.env)
-const realtimeConnections = Object.fromEntries(REALTIME_PROVIDERS.map(provider => [
-  provider.key,
-  realtimeSettingsConnection({ ...realtimeSettings, realtimeProvider: provider.key }),
-]))
-
 export const config = {
   root,
   configDirectory: runtimeEnvironment.configDirectory,
@@ -248,47 +266,13 @@ export const config = {
     ? 0
     : numberSetting(process.env.PORT, 3101, { min: 1, max: 65535 }),
   audioProvider: realtimeFrontend.active.provider,
+  realtimeModelCatalogs: realtimeFrontend.modelCatalogs,
   realtimeConfigSignature: realtimeFrontend.active.signature,
   realtimeCredential: realtimeFrontend.credential,
   realtimeEndpoint: realtimeFrontend.active.endpoint,
   realtimeModel: realtimeFrontend.active.model,
   realtimeVoice: realtimeFrontend.active.voice,
-  // User-managed huggingface/speech-to-speech OpenAI Realtime endpoint. The
-  // pipeline owns its STT, LLM, TTS and voice configuration; Gateway only
-  // connects to the endpoint and supplies the shared frontend instructions and
-  // tools for each realtime Session.
-  speechToSpeechRealtimeUrl: realtimeConnections['speech-to-speech'].endpoint,
-  // Do not advertise a local service merely because a default endpoint
-  // exists. It becomes selectable when the user explicitly configures it or
-  // chooses it as the active frontend.
-  speechToSpeechConfigured: Boolean(realtimeSettings.speechToSpeechRealtimeUrl) || realtimeFrontend.active.provider === 'speech-to-speech',
-  // The upstream WebSocket does not require authentication. This optional
-  // credential is useful only when users put it behind an authenticated proxy.
-  speechToSpeechAuthToken: realtimeConnections['speech-to-speech'].credential,
-  // User-managed MiniCPM-o 4.5 audio full-duplex Realtime endpoint.
-  miniCpmORealtimeUrl: realtimeConnections['minicpm-o'].endpoint,
-  miniCpmOAuthToken: realtimeConnections['minicpm-o'].credential,
-  miniCpmOConfigured: Boolean(realtimeSettings.miniCpmORealtimeUrl) || realtimeFrontend.active.provider === 'minicpm-o',
-  audioModel: realtimeConnections['dashscope'].model,
-  audioVoice: realtimeConnections['dashscope'].voice,
-  dashscopeApiKey: realtimeConnections['dashscope'].credential,
-  audioRealtimeBaseUrl: realtimeConnections['dashscope'].endpoint,
-  stepfunApiKey: realtimeConnections['stepfun'].credential,
-  stepfunRealtimeUrl: realtimeConnections['stepfun'].endpoint,
-  stepfunModel: realtimeConnections['stepfun'].model,
-  stepfunVoice: realtimeConnections['stepfun'].voice,
-  openaiApiKey: realtimeConnections['gpt-live'].credential,
-  gptLiveRealtimeUrl: realtimeConnections['gpt-live'].endpoint,
-  gptLiveModel: realtimeConnections['gpt-live'].model,
-  gptLiveVoice: realtimeConnections['gpt-live'].voice,
-  googleApiKey: realtimeConnections['google-live'].credential,
-  googleLiveRealtimeUrl: realtimeConnections['google-live'].endpoint,
-  googleLiveModel: realtimeConnections['google-live'].model,
-  googleLiveVoice: realtimeConnections['google-live'].voice,
-  doubaoApiKey: realtimeConnections['doubao-seeduplex'].credential,
-  doubaoSeeduplexRealtimeUrl: realtimeConnections['doubao-seeduplex'].endpoint,
-  doubaoSeeduplexModel: realtimeConnections['doubao-seeduplex'].model,
-  doubaoSeeduplexVoice: realtimeConnections['doubao-seeduplex'].voice,
+  gptLive1Timing: resolveGptLive1Timing(),
   webSearchProvider: webSearch.provider,
   webSearchMcpUrl: webSearch.mcpUrl,
   webSearchMcpToken: webSearch.mcpToken,
@@ -379,7 +363,7 @@ export const config = {
           process.env.OPENCLAW_COORDINATOR_AGENT,
           'voice-coordinator',
         )
-        || (managedOpenClawBailian ? 'qwen-audio-agent-backend' : '')
+        || (managedOpenClawModel ? 'qwen-audio-agent-backend' : '')
       ),
     },
     qoder: {
@@ -423,7 +407,7 @@ export const config = {
     codex: {
       model: String(backendModels.codex).trim(),
       modelUrl: (
-        process.env.CODEX_BASE_URL || ''
+        reusedCodex?.openAiUrl || process.env.CODEX_BASE_URL || ''
       ).replace(/\/+$/, ''),
       directory: resolveBackendWorkspace('codex'),
       cliPath: String(process.env.CODEX_ACP_BIN || '').trim(),
@@ -442,11 +426,7 @@ export const config = {
     deepseek: {
       model: backendModels.deepSeekHarness,
       directory: resolveBackendWorkspace('deepseek'),
-      cliPath: String(process.env.DEEPSEEK_HARNESS_ACP_BIN || '').trim(),
-      sessionRoot: resolve(
-        runtimeEnvironment.stateDirectory,
-        'backends/deepseek-harness/sessions',
-      ),
+      cliPath: String(process.env.DEEPSEEK_HARNESS_BIN || '').trim(),
     },
     pi: {
       model: String(backendModels.pi).trim(),
@@ -467,6 +447,26 @@ export const config = {
       args: resolveAcpArgs(process.env.ACP_ARGS),
       label: String(process.env.ACP_LABEL || 'ACP Agent').trim() || 'ACP Agent',
       coordinatorAgent: String(process.env.ACP_COORDINATOR_AGENT || '').trim(),
+    },
+    llm: {
+      model: String(backendModels.llm).trim(),
+      baseUrl: String(
+        reusedLlm?.openAiUrl
+        || process.env.QWEN_AUDIO_AGENT_LLM_BASE_URL
+        || process.env.OPENAI_BASE_URL
+        || process.env.DASHSCOPE_BASE_URL
+        || defaultLlmBaseUrl(),
+      ).trim().replace(/\/+$/, ''),
+      apiKey: String(
+        reusedLlm?.apiKey
+        || process.env.QWEN_AUDIO_AGENT_LLM_API_KEY
+        || process.env.DASHSCOPE_API_KEY
+        || process.env.OPENAI_API_KEY
+        || '',
+      ).trim(),
+      systemPrompt: String(
+        process.env.QWEN_AUDIO_AGENT_LLM_SYSTEM_PROMPT || '',
+      ).trim(),
     },
   },
   announceIntoContext: (
@@ -492,6 +492,11 @@ export const config = {
     process.env.QWEN_AUDIO_AGENT_ANNOUNCEMENT_QUIET_MS,
     350,
     { min: 0, max: 2000 },
+  ),
+  announcementIntervalMs: numberSetting(
+    process.env.QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS,
+    60_000,
+    { min: 1_000 },
   ),
   announcementAcknowledgementTimeoutMs: numberSetting(
     process.env.QWEN_AUDIO_AGENT_ANNOUNCEMENT_ACK_TIMEOUT_MS,
@@ -548,12 +553,12 @@ export const config = {
   ),
   taskMaxConcurrent: numberSetting(
     process.env.QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT,
-    4,
+    1,
     { min: 1, max: 64 },
   ),
   taskMaxConcurrentPerOwner: numberSetting(
     process.env.QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT_PER_OWNER,
-    2,
+    1,
     { min: 1, max: 16 },
   ),
   conversationSessionTtlMs: numberSetting(
@@ -662,9 +667,4 @@ export const config = {
     0,
     { min: 0, max: 86_400 },
   ) * 1000,
-}
-
-export function realtimeUrl(baseUrl, model) {
-  const separator = baseUrl.includes('?') ? '&' : '?'
-  return `${baseUrl}${separator}model=${encodeURIComponent(model)}`
 }

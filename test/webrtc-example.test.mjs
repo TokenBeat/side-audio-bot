@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { demoEnvironment } from '../examples/webrtc/start.mjs'
 import { parsePackOutput } from '../scripts/verify-package.mjs'
 
@@ -15,7 +16,7 @@ test('demo enables WebRTC only in its own environment and selects matched Audio/
   const audio = demoEnvironment(original)
   assert.equal(audio.QWAUDIO_WEBRTC_ENABLED, '1')
   assert.equal(audio.QWEN_AUDIO_REALTIME_PROVIDER, 'dashscope')
-  assert.equal(audio.QWEN_AUDIO_REALTIME_MODEL, 'qwen-audio-3.0-realtime-plus')
+  assert.equal(audio.QWEN_AUDIO_REALTIME_MODEL, 'qwen-audio-3.1-realtime-plus')
   assert.equal(audio.DASHSCOPE_API_KEY, 'synthetic-key')
   assert.equal(original.QWAUDIO_WEBRTC_ENABLED, '0')
   assert.equal(original.QWEN_AUDIO_REALTIME_PROVIDER, 'stepfun')
@@ -61,12 +62,23 @@ test('npm pack keeps the usable example but excludes installed media, SDKs and p
     'shared/gateway/webrtc.mjs',
     'shared/gateway/webrtc-browser.mjs',
     'shared/gateway/webrtc-message.mjs',
+    'shared/realtime-model-catalog.mjs',
+    'shared/realtime-models/profile.mjs',
+    'shared/realtime-models/dashscope.mjs',
+    'shared/realtime-models/stepfun.mjs',
+    'shared/realtime-models/openai.mjs',
+    'shared/realtime-models/google.mjs',
+    'shared/realtime-models/volcengine.mjs',
   ]
   for (const path of [...required, '.npmignore', 'examples/webrtc/.npmignore', `${nativePath}/package.json`, `${nativePath}/index.cjs`]) {
     const target = join(fixture, path)
     await mkdir(dirname(target), { recursive: true })
     await copyFile(new URL(path, root), target)
   }
+  // Import from the isolated package fixture to verify the catalog's complete
+  // module dependency chain is included, not just its public entry point.
+  const catalog = await import(pathToFileURL(join(fixture, 'shared/realtime-model-catalog.mjs')))
+  assert.ok(catalog.realtimeModelCatalog('dashscope')?.profiles.length)
   for (const path of [
     `${nativePath}/node_modules/@roamhq/wrtc/wrtc.node`,
     `${nativePath}/node_modules/sharp/libvips.dylib`,

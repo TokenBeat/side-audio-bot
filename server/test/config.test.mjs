@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   numberSetting,
   resolveDisabledFrontendTools,
+  resolveGptLive1Timing,
   resolveBackendModels,
   resolveBackendWorkspace,
   resolveOpenCodeCoordinatorAgent,
@@ -16,6 +20,35 @@ import {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
+test('defaults Gateway user work to serial execution and preserves explicit limits', t => {
+  const directory = mkdtempSync(resolve(tmpdir(), 'qwa-serial-config-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const configUrl = new URL('../src/core/config.mjs', import.meta.url).href
+  const script = `
+    import { config } from ${JSON.stringify(configUrl)};
+    process.stdout.write(JSON.stringify([
+      config.taskMaxConcurrent, config.taskMaxConcurrentPerOwner,
+    ]));
+  `
+  for (const [global, owner, expected] of [
+    ['', '', [1, 1]],
+    ['invalid', 'invalid', [1, 1]],
+    ['4', '2', [4, 2]],
+  ]) {
+    const output = execFileSync(process.execPath, ['--input-type=module', '--eval', script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        QWAUDIO_CONFIG_DIR: directory,
+        QWEN_AUDIO_AGENT_RUNTIME_ROOT: directory,
+        QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT: global,
+        QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT_PER_OWNER: owner,
+      },
+    })
+    assert.deepEqual(JSON.parse(output), expected)
+  }
+})
+
 test('treats missing and blank numeric settings as unset', () => {
   for (const value of [null, undefined, '', '   ', '\t\n']) {
     assert.equal(numberSetting(value, 120, { min: 0, max: 1000 }), 120)
@@ -25,6 +58,17 @@ test('treats missing and blank numeric settings as unset', () => {
 test('preserves explicit zero numeric settings', () => {
   assert.equal(numberSetting('0', 120, { min: 0, max: 1000 }), 0)
   assert.equal(numberSetting(0, 120, { min: 0, max: 1000 }), 0)
+})
+
+test('reads GPT-Live 1 timing overrides, leaving unset and invalid ones to the adapter', () => {
+  assert.deepEqual(resolveGptLive1Timing({}), {})
+  assert.deepEqual(resolveGptLive1Timing({
+    GPT_LIVE_1_INPUT_IDLE_MS: '2500', GPT_LIVE_1_WORD_GAP_MS: 'soon', GPT_LIVE_1_INPUT_SEGMENT_GAP_MS: ' ',
+  }), { inputIdleMs: 2500 })
+  // Each keeps a floor, so an idle timer still ends a turn, and a ceiling.
+  assert.deepEqual(resolveGptLive1Timing({
+    GPT_LIVE_1_OUTPUT_IDLE_MS: '0', GPT_LIVE_1_WORD_GAP_MS: '60000',
+  }), { outputIdleMs: 100, wordGapMs: 10000 })
 })
 
 test('keeps optional frontend tools enabled unless explicitly disabled', () => {
@@ -71,6 +115,54 @@ test('uses a key-free fallback until the user configures a search provider', () 
     mcpToken: 'dashscope-key',
     mcpTool: 'bailian_web_search',
   })
+  assert.deepEqual(resolveWebSearchConfiguration({
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'keenable',
+    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
+  }), {
+    provider: 'keenable',
+    mcpUrl: 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+    mcpToken: '',
+    mcpTool: 'search_web_pages',
+  })
+  assert.equal(resolveWebSearchConfiguration({
+    KEENABLE_API_KEY: 'keenable-key',
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'keenable',
+  }).mcpToken, 'keenable-key')
+  assert.deepEqual(resolveWebSearchConfiguration({
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'parallel',
+    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
+  }), {
+    provider: 'parallel',
+    mcpUrl: 'https://mcp.parallel.ai/mcp?tools=web_search',
+    mcpToken: '',
+    mcpTool: 'web_search',
+  })
+  assert.deepEqual(resolveWebSearchConfiguration({
+    SPECSTREAM_API_KEY: 'specstream-key',
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'specstream',
+    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'web_search',
+  }), {
+    provider: 'specstream',
+    mcpUrl: 'https://api.specstream.ai/mcp',
+    mcpToken: 'specstream-key',
+    mcpTool: 'search_web',
+  })
+  assert.equal(resolveWebSearchConfiguration({
+    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'specstream',
+    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+  }).mcpToken, '')
+  assert.equal(resolveWebSearchConfiguration({
+    SPECSTREAM_API_KEY: 'specstream-key',
+  }).provider, 'so360')
+  assert.equal(resolveWebSearchConfiguration({
+    KEENABLE_API_KEY: 'keenable-key',
+  }).provider, 'so360')
   assert.equal(resolveWebSearchConfiguration({
     DASHSCOPE_API_KEY: 'dashscope-key',
   }).provider, 'so360')
@@ -163,8 +255,9 @@ test('maps managed provider IDs while preserving backend-native model IDs', () =
     claude: 'qwen3.7-plus',
     pi: 'qwen3.7-plus',
     muse: 'qwen3.7-plus',
-    deepSeekHarness: '',
+    deepSeekHarness: 'qwen3.7-plus',
     acp: 'qwen3.7-plus',
+    llm: 'qwen3.7-plus',
   })
 })
 
@@ -188,6 +281,7 @@ test('ignores backend-native model variables as Gateway overrides', () => {
     muse: '',
     deepSeekHarness: '',
     acp: '',
+    llm: '',
   })
 })
 
@@ -210,6 +304,7 @@ test('treats legacy auto as no backend model override', () => {
     muse: '',
     deepSeekHarness: '',
     acp: '',
+    llm: '',
   })
 })
 
@@ -231,8 +326,9 @@ test('uses only the unified backend model override', () => {
     claude: 'qwen3.7-max',
     pi: 'qwen3.7-max',
     muse: 'qwen3.7-max',
-    deepSeekHarness: '',
+    deepSeekHarness: 'qwen3.7-max',
     acp: 'qwen3.7-max',
+    llm: 'qwen3.7-max',
   })
 })
 
@@ -249,20 +345,43 @@ test('preserves opaque backend model IDs outside managed provisioning', () => {
   }
 })
 
-test('uses a DeepSeek-specific model without leaking unrelated overrides', () => {
+test('uses standard ACP model configuration for DeepSeek with its legacy alias as fallback', () => {
   assert.equal(resolveBackendModels({
     DEEPSEEK_HARNESS_MODEL: 'deepseek-v4-flash',
     QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-max',
-  }).deepSeekHarness, 'deepseek-v4-flash')
+  }).deepSeekHarness, 'qwen3.7-max')
   assert.equal(resolveBackendModels({
     QWEN_AUDIO_AGENT_BACKEND_MODEL: 'deepseek-v4-pro',
-  }).deepSeekHarness, '')
+  }).deepSeekHarness, 'deepseek-v4-pro')
+  assert.equal(resolveBackendModels({
+    DEEPSEEK_HARNESS_MODEL: 'deepseek-v4-flash',
+  }).deepSeekHarness, 'deepseek-v4-flash')
+})
+
+test('uses the ACP model identifiers exposed by the managed DashScope profiles', () => {
+  const models = protocol => resolveBackendModels({
+    AGENT_PROTOCOL: protocol,
+    QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND: protocol,
+    QWEN_AUDIO_REALTIME_API_KEY: 'test-key',
+    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+  })
+  assert.equal(models('minimax').minimax, 'custom_provider:qwaudio-bailian/qwen3.7-plus')
+  assert.equal(models('pi').pi, 'qwaudio-bailian/qwen3.7-plus')
+  assert.deepEqual(JSON.parse(models('deepseek').deepSeekHarness), ['qwaudio-bailian', 'qwen3.7-plus'])
+  assert.equal(models('hermes').hermes, '', 'Hermes uses the model selected by its managed profile')
+  assert.equal(resolveBackendModels({
+    AGENT_PROTOCOL: 'codebuddy',
+    CODEBUDDY_API_KEY: 'existing-native-key',
+    QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND: 'codebuddy',
+    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    QWEN_AUDIO_REALTIME_API_KEY: 'test-key',
+  }).codeBuddy, 'custom-local:qwen3.7-plus')
 })
 
 test('changes the realtime configuration signature when only the model changes', () => {
   const shared = {
-    DASHSCOPE_API_KEY: 'same-key',
-    QWEN_AUDIO_REALTIME_BASE_URL: 'wss://gateway.example/realtime',
+    QWEN_AUDIO_REALTIME_API_KEY: 'same-key',
+    QWEN_AUDIO_REALTIME_URL: 'wss://gateway.example/realtime',
     QWEN_AUDIO_REALTIME_VOICE: 'same-voice',
   }
   const first = resolveRealtimeFrontendConfiguration({
@@ -277,23 +396,50 @@ test('changes the realtime configuration signature when only the model changes',
   assert.notEqual(first.active.signature, second.active.signature)
 })
 
-test('selects only the explicit voice override for the active model family', () => {
+test('uses one voice override for whichever frontend model is active', () => {
   const legacy = resolveRealtimeFrontendConfiguration({
-    DASHSCOPE_API_KEY: 'same-key',
+    QWEN_AUDIO_REALTIME_API_KEY: 'same-key',
     QWEN_AUDIO_REALTIME_MODEL: 'qwen-audio-3.0-realtime-plus',
     QWEN_AUDIO_REALTIME_VOICE: 'Cherry',
   })
   const omni = resolveRealtimeFrontendConfiguration({
-    DASHSCOPE_API_KEY: 'same-key',
+    QWEN_AUDIO_REALTIME_API_KEY: 'same-key',
     QWEN_AUDIO_REALTIME_MODEL: 'qwen3.5-omni-plus-realtime',
-    QWEN_OMNI_REALTIME_VOICE: 'Ethan-custom',
+    QWEN_AUDIO_REALTIME_VOICE: 'Ethan-custom',
   })
   const defaults = resolveRealtimeFrontendConfiguration({
-    DASHSCOPE_API_KEY: 'same-key',
+    QWEN_AUDIO_REALTIME_API_KEY: 'same-key',
     QWEN_AUDIO_REALTIME_MODEL: 'qwen3.5-omni-plus-realtime',
   })
 
   assert.equal(legacy.active.voice, 'Cherry')
   assert.equal(omni.active.voice, 'Ethan-custom')
   assert.equal(defaults.active.voice, '')
+})
+
+test('reads progress announcement interval with a 60s default and 1s floor', t => {
+  const directory = mkdtempSync(resolve(tmpdir(), 'qwa-announce-interval-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const configUrl = new URL('../src/core/config.mjs', import.meta.url).href
+  const script = `
+    import { config } from ${JSON.stringify(configUrl)};
+    process.stdout.write(JSON.stringify(config.announcementIntervalMs));
+  `
+  for (const [value, expected] of [
+    ['', 60_000],
+    ['invalid', 60_000],
+    ['500', 1_000],
+    ['300000', 300_000],
+  ]) {
+    const output = execFileSync(process.execPath, ['--input-type=module', '--eval', script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        QWAUDIO_CONFIG_DIR: directory,
+        QWEN_AUDIO_AGENT_RUNTIME_ROOT: directory,
+        QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS: value,
+      },
+    })
+    assert.equal(JSON.parse(output), expected)
+  }
 })

@@ -61,6 +61,41 @@ test('keeps the compact orb surface without task cards', () => {
   })
 })
 
+test('docks the preview below the orb and reserves room before task cards', () => {
+  const bounds = { x: 1020, y: 24, width: DESKTOP_ORB_WIDTH, height: DESKTOP_ORB_HEIGHT }
+  const layout = desktopSurfaceLayout({ bounds, taskCount: 2, previewOpen: true, workArea })
+  const orb = desktopOrbBounds(layout.bounds, {
+    taskCount: 2, placement: layout.placement, orbOffsetX: layout.orbOffsetX,
+    previewInset: layout.previewInset,
+  })
+  assert.equal(layout.placement, 'below')
+  assert.equal(layout.preview.width, 256)
+  assert.equal(layout.preview.height, 174)
+  assert.equal(layout.preview.y, orb.y + orb.height + 6)
+  assert.equal(layout.preview.x + layout.preview.width / 2, orb.x + orb.width / 2)
+  assert.equal(layout.preview.x + layout.preview.width, workArea.width)
+  assert.ok(layout.bounds.y + layout.bounds.height >= layout.preview.y + layout.preview.height + 118)
+})
+
+test('keeps the dock below a bottom-edge orb and task cards above without losing its anchor', () => {
+  const layout = desktopSurfaceLayout({
+    bounds: { x: 540, y: 590, width: DESKTOP_ORB_WIDTH, height: DESKTOP_ORB_HEIGHT },
+    taskCount: 2, previewOpen: true, workArea,
+  })
+  assert.equal(layout.placement, 'above')
+  const orb = desktopOrbBounds(layout.bounds, {
+    taskCount: 2, placement: layout.placement, orbOffsetX: layout.orbOffsetX,
+    previewInset: layout.previewInset,
+  })
+  assert.equal(layout.preview.y, orb.y + orb.height + 6)
+  assert.equal(layout.preview.y + layout.preview.height, workArea.height)
+  const closed = desktopSurfaceLayout({
+    bounds: layout.bounds, currentTaskCount: 2, taskCount: 0, placement: layout.placement,
+    orbOffsetX: layout.orbOffsetX, workArea, currentPreviewInset: layout.previewInset,
+  })
+  assert.deepEqual(closed.bounds, orb)
+})
+
 test('sizes task cards to the available side of the orb', () => {
   assert.deepEqual(desktopSurfaceSize(2, { taskAreaHeight: 696 }), {
     width: DESKTOP_TASK_SURFACE_WIDTH,
@@ -195,4 +230,19 @@ test('uses the larger side and caps the stack when neither side fits', () => {
   assert.equal(result.placement, 'above')
   assert.equal(result.bounds.y, 0)
   assert.equal(result.bounds.height, 554)
+})
+
+test('re-deriving the orb from a clamped panel is lossy near the left edge', () => {
+  // The panel grows leftwards from the orb's right edge and is clamped to the
+  // work area. When the orb sits near the left edge the panel is pushed back
+  // to workArea.x, so desktopOrbAnchorFromPanel can no longer recover the true
+  // orb position -- this is why setDesktopSurfaceMode must remember the anchor
+  // before expanding instead of deriving it back from the panel bounds.
+  const orbBounds = { x: 40, y: 120, width: DESKTOP_ORB_WIDTH, height: DESKTOP_ORB_HEIGHT }
+  const panel = desktopConversationPanelBounds({ orbBounds, workArea })
+  assert.equal(panel.x, workArea.x, 'panel is clamped to the left work-area edge')
+  const recovered = desktopOrbAnchorFromPanel({ bounds: panel, workArea })
+  assert.notEqual(recovered.x, orbBounds.x, 'orb position is not recoverable from the panel')
+  assert.equal(recovered.x, workArea.x + DESKTOP_PANEL_WIDTH - DESKTOP_ORB_WIDTH,
+    'recovered orb jumps to the right edge of the clamped panel')
 })

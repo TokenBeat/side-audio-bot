@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync, readdirSync, rmSync
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PassThrough } from 'node:stream'
+import { parseEnv } from 'node:util'
 import test from 'node:test'
 import { main } from '../src/launcher.mjs'
 import {
@@ -14,6 +15,7 @@ import {
   showConfig,
   updateRealtimeModelConfig,
 } from '../src/config-command.mjs'
+import { realtimeSettingsFromEnvironment } from '../../shared/realtime-provider-definitions.mjs'
 
 function harness({ ownsProcesses = false } = {}) {
   const calls = []
@@ -206,6 +208,27 @@ test('dispatches skill commands straight to the skills CLI', async () => {
   skillCalls.length = 0
   assert.equal(await main(['skill', 'update'], target.dependencies), 0)
   assert.deepEqual(skillCalls, [['update']])
+})
+
+test('prints the package version without loading runtime configuration', async () => {
+  const version = JSON.parse(
+    readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+  ).version
+  for (const flag of ['--version', '-v']) {
+    const target = harness()
+    let prepared = false
+    target.dependencies.prepareEnvironment = () => {
+      prepared = true
+      throw new Error('version must not load runtime')
+    }
+    assert.equal(await main([flag], target.dependencies), 0, flag)
+    assert.equal(prepared, false, flag)
+    assert.deepEqual(
+      target.calls.filter(call => call[0] === 'stdout').map(call => call[1]),
+      [`${version}\n`],
+      flag,
+    )
+  }
 })
 
 test('marks only an explicitly addressed OpenClaw Gateway as external', async () => {
@@ -409,6 +432,25 @@ test('creates one portable Gateway connection code and QR', async () => {
   assert.equal(json.device.id, 'device-one')
 })
 
+test('renders the authenticated LAN pairing link as the default mobile QR', async () => {
+  const target = harness()
+  const fingerprint = 'ab'.repeat(32)
+  target.dependencies.inspectGateway = async () => ({ publicEndpoint: { endpoint: { fingerprint } } })
+  target.dependencies.createPairingTicket = async (_url, label) => {
+    assert.equal(label, 'My phone')
+    return { gatewayUrl: 'https://192.168.1.3:3101', code: 'once', expiresAt: Date.now() + 10000, fingerprint }
+  }
+  target.dependencies.renderPairingQr = async value => {
+    const link = new URL(value)
+    assert.equal(link.protocol, 'qwaudio:')
+    assert.equal(link.searchParams.get('fp'), fingerprint)
+    assert.equal(link.searchParams.get('code'), 'once')
+    return '[LAN QR]'
+  }
+  await main(['gateway', 'pair', '--name', 'My phone'], target.dependencies)
+  assert.match(target.calls.at(-1)[1], /\[LAN QR\]/u)
+})
+
 test('keeps the temporary v1 pairing code behind an explicit compatibility flag', async () => {
   const target = harness()
   target.dependencies.renderPairingQr = async () => '[legacy QR]'
@@ -604,7 +646,7 @@ test('persists LAN publication and binds the Gateway to all interfaces', async (
   const install = target.calls.find(call => (
     call[0] === 'service' && call[1] === 'install'
   ))
-  assert.equal(install[2].serviceEnvironment.HOST, '0.0.0.0')
+  assert.equal(install[2].serviceEnvironment.HOST, '127.0.0.1')
   assert.equal(install[2].serviceEnvironment.QWEN_AUDIO_GATEWAY_LAN, '1')
   assert.equal(install[2].serviceMetadata.lan, true)
 })
@@ -884,6 +926,37 @@ test('shows and sets the Gateway model without restarting it', async () => {
   assert.equal(target.calls.some(call => call[0] === 'runtime'), false)
 })
 
+test('CLI accepts Audio 3.1 in an isolated config without launching a runtime', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-audio-31-config-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const configPath = join(directory, 'config.env')
+  const original = [
+    '# keep user configuration',
+    'DASHSCOPE_API_KEY=audio-31-test-key',
+    'QWEN_AUDIO_REALTIME_VOICE=custom-audio',
+    'QWEN_OMNI_REALTIME_VOICE=custom-omni',
+    'OTHER_SETTING=keep',
+    '',
+  ].join('\n')
+  writeFileSync(configPath, original)
+  const target = harness()
+  target.dependencies.env = {}
+  target.dependencies.prepareEnvironment = () => ({ configDirectory: directory, configPath })
+
+  assert.equal(await main(['config', 'show'], target.dependencies), 0)
+  assert.match(target.calls.at(-1)[1], /Realtime 模型：qwen-audio-3\.1-realtime-plus/)
+  assert.equal(await main([
+    'config', 'set', '--realtime-model', 'qwen-audio-3.1-realtime-plus',
+  ], target.dependencies), 0)
+  assert.equal(readFileSync(configPath, 'utf8'), `${original}QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.1-realtime-plus\n`)
+  assert.equal(await main(['config', 'show'], target.dependencies), 0)
+  const output = target.calls.at(-1)[1]
+  assert.match(output, /Realtime 模型：qwen-audio-3\.1-realtime-plus/)
+  assert.match(output, /qwen-audio-3\.1-realtime-plus（Qwen Audio 3\.1 Realtime Plus）/)
+  assert.doesNotMatch(output, /audio-31-test-key/)
+  assert.equal(target.calls.every(call => call[0] === 'stdout'), true)
+})
+
 test('warns when an environment model overrides config set', async () => {
   const target = harness()
   target.dependencies.prepareEnvironment = () => ({
@@ -927,21 +1000,21 @@ test('atomically preserves config comments and unknown keys', () => {
   }
 })
 
-test('config commands use the selected StepFun model catalog through the provider-owned model setting', () => {
+test('config commands use the selected StepFun catalog through the unified model setting', () => {
   const directory = mkdtempSync(join(tmpdir(), 'qwaudio-stepfun-config-'))
   const path = join(directory, 'config.env')
   writeFileSync(path, [
     'QWEN_AUDIO_REALTIME_PROVIDER=stepfun',
     'STEPFUN_API_KEY=step-secret',
-    'STEPFUN_REALTIME_MODEL=old',
-    'STEPFUN_REALTIME_MODEL=old-duplicate',
+    'QWEN_AUDIO_REALTIME_MODEL=old',
+    'QWEN_AUDIO_REALTIME_MODEL=old-duplicate',
     '',
   ].join('\n'))
   const result = updateRealtimeModelConfig(path, 'stepaudio-3-realtime-preview')
-  assert.equal(result.environment, 'STEPFUN_REALTIME_MODEL')
+  assert.equal(result.environment, 'QWEN_AUDIO_REALTIME_MODEL')
   const content = readFileSync(path, 'utf8')
-  assert.equal(content.match(/^STEPFUN_REALTIME_MODEL=/gm).length, 1)
-  assert.match(content, /STEPFUN_REALTIME_MODEL=stepaudio-3-realtime-preview/)
+  assert.equal(content.match(/^QWEN_AUDIO_REALTIME_MODEL=/gm).length, 1)
+  assert.match(content, /QWEN_AUDIO_REALTIME_MODEL=stepaudio-3-realtime-preview/)
   const shown = showConfig({ configPath: path })
   assert.match(shown, /Realtime 前台：stepfun/)
   assert.match(shown, /Realtime 模型：stepaudio-3-realtime-preview/)
@@ -949,7 +1022,7 @@ test('config commands use the selected StepFun model catalog through the provide
   assert.throws(() => updateRealtimeModelConfig(path, 'qwen3.5-omni-plus-realtime'), /不支持的 Realtime 模型/)
 })
 
-test('changes only the model and preserves both family voice overrides', () => {
+test('changes only the model and keeps the unified voice override ahead of legacy family voices', () => {
   const directory = mkdtempSync(join(tmpdir(), 'qwaudio-config-voice-'))
   const path = join(directory, 'config.env')
   writeFileSync(path, [
@@ -963,6 +1036,7 @@ test('changes only the model and preserves both family voice overrides', () => {
   assert.match(content, /QWEN_AUDIO_REALTIME_MODEL=qwen3\.5-omni-plus-realtime/)
   assert.match(content, /QWEN_AUDIO_REALTIME_VOICE=custom-audio/)
   assert.match(content, /QWEN_OMNI_REALTIME_VOICE=custom-omni/)
+  assert.equal(realtimeSettingsFromEnvironment(parseEnv(content)).realtimeVoice, 'custom-audio')
 })
 
 test('normalizes duplicate realtime model assignments to one effective value', () => {

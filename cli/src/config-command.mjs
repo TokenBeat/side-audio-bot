@@ -11,6 +11,7 @@ import {
   realtimeModelCatalog,
   resolveRealtimeModelProfile,
 } from '../../shared/realtime-provider-catalog.mjs'
+import { mergeRealtimeEnvironment, mergeRealtimeSettings, realtimeSettingsFromEnvironment } from '../../shared/realtime-provider-definitions.mjs'
 
 export const GATEWAY_RESTART_FOLLOW_UP = '配置已更新；请执行 qwenaudio gateway restart 使 Gateway 使用新模型'
 
@@ -22,15 +23,13 @@ function configText(path) {
 }
 
 export function resolveConfigModel(env = {}, content = '') {
-  const values = { ...parseEnv(content), ...env }
-  const catalog = realtimeModelCatalog(normalizeRealtimeProvider(values.QWEN_AUDIO_REALTIME_PROVIDER))
-  return catalog ? String(values[catalog.environment] || catalog.defaultModel).trim() : ''
+  return realtimeSettingsFromEnvironment(mergeRealtimeEnvironment(parseEnv(content), env)).realtimeModel
 }
 
 export function assertKnownRealtimeModel(model, provider = 'dashscope') {
   const profile = resolveRealtimeModelProfile(model, provider)
   if (!realtimeModelCatalog(provider)?.profiles.some(item => item.id === model)) {
-    throw new Error(`不支持的 Realtime 模型：${model}`)
+    throw new Error(`不支持的 Realtime 模型：${model}；请选择列表中的受支持模型`)
   }
   return profile
 }
@@ -51,13 +50,44 @@ function updateRealtimeModelConfigUnlocked(configPath, model, {
   env,
 }) {
   const existing = configText(configPath)
-  const values = { ...parseEnv(existing), ...env }
+  const saved = parseEnv(existing)
+  const values = mergeRealtimeEnvironment(saved, env)
   const provider = normalizeRealtimeProvider(values.QWEN_AUDIO_REALTIME_PROVIDER)
   const profile = assertKnownRealtimeModel(model, provider)
   const environment = realtimeModelCatalog(provider).environment
   const assignments = new Map([
     [environment, model],
   ])
+  const savedSettings = realtimeSettingsFromEnvironment(saved)
+  // Compare the durable configuration, not just an environment override that
+  // may already select the new model while config.env still has the old URL.
+  const before = savedSettings.realtimeProvider === provider
+    ? savedSettings : realtimeSettingsFromEnvironment(values)
+  const previousProfile = resolveRealtimeModelProfile(before.realtimeModel, provider)
+  if (previousProfile.adapter && previousProfile.adapter !== profile.adapter) {
+    const next = mergeRealtimeSettings(before, { realtimeModel: model })
+    assignments.set('QWEN_AUDIO_REALTIME_URL', next.realtimeUrl)
+    assignments.set('QWEN_AUDIO_REALTIME_VOICE', next.realtimeVoice)
+    // The old Realtime-only alias is not read by Live. Migrate only a key
+    // already saved in this file; never persist a process-environment secret.
+    if (provider === 'openai' && savedSettings.realtimeProvider === provider
+      && Object.hasOwn(saved, 'GPT_LIVE_API_KEY')
+      && !Object.hasOwn(saved, 'QWEN_AUDIO_REALTIME_API_KEY')
+      && !Object.hasOwn(saved, 'OPENAI_API_KEY')
+      && savedSettings.realtimeApiKey) {
+      const original = [...existing.matchAll(/^[ \t]*(?:export[ \t]+)?GPT_LIVE_API_KEY[ \t]*=([^\r\n]*)/gm)].at(-1)?.[1]
+      if (original === undefined || parseEnv(`VALUE=${original}`).VALUE !== saved.GPT_LIVE_API_KEY) {
+        throw new Error('无法安全迁移 GPT_LIVE_API_KEY；请先将其保存为 QWEN_AUDIO_REALTIME_API_KEY')
+      }
+      // Preserve literal quoting and comments instead of writing a parsed
+      // credential as a bare value (where a # would start a comment).
+      assignments.set('QWEN_AUDIO_REALTIME_API_KEY', original)
+    }
+  }
+  if (savedSettings.realtimeProvider === provider
+    && saved.QWEN_AUDIO_REALTIME_PROVIDER && saved.QWEN_AUDIO_REALTIME_PROVIDER !== provider) {
+    assignments.set('QWEN_AUDIO_REALTIME_PROVIDER', provider)
+  }
   const newline = existing.includes('\r\n') ? '\r\n' : '\n'
   const lines = existing ? existing.split(/\r?\n/) : []
   if (lines.at(-1) === '') lines.pop()
@@ -104,7 +134,7 @@ function updateRealtimeModelConfigUnlocked(configPath, model, {
 }
 
 export function showConfig({ configPath, env = {}, content = configText(configPath) }) {
-  const values = { ...parseEnv(content), ...env }
+  const values = mergeRealtimeEnvironment(parseEnv(content), env)
   const provider = normalizeRealtimeProvider(values.QWEN_AUDIO_REALTIME_PROVIDER)
   const catalog = realtimeModelCatalog(provider)
   const model = resolveConfigModel(env, content)

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { AgentError } from '../../agent-error.mjs'
 import { BackendEventType, backendEvent } from '../../../core/backend-events.mjs'
+import { logger } from '../../../core/logger.mjs'
 import {
   acpBackendProfile,
   endpointAvailable,
@@ -22,6 +23,15 @@ import {
 } from './builtin-mcp.mjs'
 import { BackendRuntimeState } from './runtime-state.mjs'
 import { KeyedSerialExecutor } from './keyed-serial-executor.mjs'
+import { CoordinatorQueue } from './coordinator-queue.mjs'
+import { AcpTurnUpdates, updateError } from './turn-updates.mjs'
+import {
+  assertProjectUpdateDelivered,
+  projectTargets,
+  projectUpdatePrompt,
+  readWorkContinuation,
+  workContinuation,
+} from './work-continuation.mjs'
 import { PermissionBroker } from './permission-broker.mjs'
 import { InputBroker } from './input-broker.mjs'
 import {
@@ -34,11 +44,15 @@ import {
 import { assertMcpServerCapabilities } from './capabilities.mjs'
 import { buildAcpCoordinatorInstruction } from './coordinator-contract.mjs'
 import {
+  COORDINATOR_PROMPT_REFRESH_INTERVAL,
+  coordinatorUsesMcpInstructions,
+  stableCoordinatorInstructions,
+} from './coordinator-instructions.mjs'
+import { conversationDelta, COORDINATOR_CONVERSATION_MAX_CHARS } from '../../../core/work-conversation-context.mjs'
+import {
   configureAcpSession,
   coordinatorMeta,
-  coordinatorUsesMcpInstructions,
   normalizeAcpModel,
-  stableCoordinatorInstructions,
 } from './session-configuration.mjs'
 
 const MAX_SESSION_RESULTS = 100
@@ -46,7 +60,7 @@ const MAX_DELEGATION_RESULT_CHARS = 12_000
 const MAX_DELEGATION_RECENT_UPDATES = 5
 // Persistent coordinator Sessions are valid only for the contract that
 // created them. Project Sessions are user work and remain independent.
-const COORDINATOR_CONTRACT_VERSION = 6
+const COORDINATOR_CONTRACT_VERSION = 8
 
 export { acpBackendProfile } from './backend-profile.mjs'
 
@@ -83,6 +97,17 @@ function bounded(value, max = 300) {
   return clean(value).replace(/\s+/g, ' ').slice(0, max)
 }
 
+function delegationSummary(records, coordinatorSessionId) {
+  const targets = records.map(({ id, sessionId, title, directory }) => ({
+    id, sessionId, title, directory, coordinatorSessionId,
+  }))
+  return targets.length === 1 ? targets[0] : {
+    targets,
+    title: targets.map(target => target.title).join(' / ').slice(0, 160),
+    coordinatorSessionId,
+  }
+}
+
 function deferred() {
   let resolvePromise
   let rejectPromise
@@ -91,6 +116,19 @@ function deferred() {
     rejectPromise = reject
   })
   return { promise, resolve: resolvePromise, reject: rejectPromise }
+}
+
+function waitForCancellation(promise, timeoutMs, protocol) {
+  let timer
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new AgentError(
+        '后台尚未确认当前执行已停止，不能立即续接。',
+        { status: 504, protocol },
+      ), { code: 'cancellation_unconfirmed' })), timeoutMs)
+    }),
+  ]).finally(() => clearTimeout(timer))
 }
 
 function waitForRetry(delayMs, signal) {
@@ -120,6 +158,7 @@ export class AcpBackendAdapter {
     permissionMode = 'native',
     model = '',
     timeoutMs = 300_000,
+    cancelTimeoutMs = 20_000,
     directory = process.cwd(),
     cliPath = '',
     configDirectory = '',
@@ -148,6 +187,9 @@ export class AcpBackendAdapter {
     // spelling and is normalized to the same no-override state here.
     this.model = normalizeAcpModel(model)
     this.timeoutMs = timeoutMs
+    // Give the client's bounded cancellation handshake time to finish, while
+    // also bounding custom clients or delegation adapters that never settle.
+    this.cancelTimeoutMs = cancelTimeoutMs
     this.directory = directory
     this.baseUrl = clean(baseUrl) || null
     this.coordinatorAgent = clean(coordinatorAgent)
@@ -184,15 +226,18 @@ export class AcpBackendAdapter {
     this.coordinatorSessions = new Map()
     this.coordinatorSessionPromises = new Map()
     // ACP agents may cache the first MCP connection for a Session. Keep its
-    // descriptor stable while serialized owner turns replace the run context.
+    // descriptor stable while serialized turns replace its run context.
     this.coordinatorToolRegistrations = new Map()
     this.coordinatorToolRegistrationPromises = new Map()
     this.sessionExecutor = new KeyedSerialExecutor()
+    this.coordinatorQueue = new CoordinatorQueue()
     this.activeCoordinatorTurns = new Set()
     // Track every request that reaches the persistent coordinator Session,
     // whether it stays there or delegates to a project Session.
     this.coordinationRuns = new Map()
     this.workControllers = new Map()
+    this.workUpdates = new Map()
+    this.uncertainUpdateSessions = new Set()
     this.workEventListeners = new Set()
     this.runtimeState = new BackendRuntimeState({
       protocol: this.protocol,
@@ -265,11 +310,13 @@ export class AcpBackendAdapter {
       transport: 'acp',
       acpConnection: this.profile.acpConnection?.kind || null,
       backendAgent: this.coordinatorAgent || null,
-      sessionModel: 'one-persistent-backend-agent',
+      sessionModel: 'persistent-coordinator',
       capabilities: {
         ...this.profile.capabilities,
+        ...(this.builtinMcp.some(server => server?.name === 'open-computer-use') ? { computerUse: true } : {}),
         taskUpdates: 'activity',
         inputRequests: 'elicitation',
+        workUpdates: true,
       },
     }
   }
@@ -285,11 +332,20 @@ export class AcpBackendAdapter {
     if (!run || (ownerId !== undefined && run.ownerId !== clean(ownerId))) {
       return { taskId: id, state: 'not_found', activity: [] }
     }
-    const delegation = run.delegation
-    if (!delegation) {
+    const targets = run.delegations || []
+    if (!targets.length) {
       return { taskId: id, state: 'working', activity: [] }
     }
-    const current = this.statusForDelegation({ delegation_id: delegation.id })
+    const statuses = targets.map(target => this.statusForDelegation({ delegation_id: target.id }))
+    const current = statuses.length === 1 ? statuses[0] : {
+      status: statuses.some(item => ['running', 'cancelling'].includes(item.status))
+        ? 'running'
+        : statuses.some(item => item.status === 'failed') ? 'failed'
+          : statuses.some(item => item.status === 'cancelled') ? 'cancelled' : 'completed',
+      recent_updates: statuses.flatMap(item => item.recent_updates || []),
+      result: statuses.map(item => item.result).filter(Boolean).join('\n\n'),
+      error: statuses.map(item => item.error).filter(Boolean).join('\n'),
+    }
     return {
       taskId: id,
       state: current.status === 'running' ? 'working' : current.status,
@@ -422,11 +478,25 @@ export class AcpBackendAdapter {
     return () => this.workEventListeners.delete(listener)
   }
 
-  async ensureCoordinatorSession(ownerId, mcpServers = []) {
+  coordinatorSessionKey(ownerId, sessionId = '') {
+    const key = coordinatorKey(ownerId, this.protocol)
+    const session = this.coordinatorSessions.get(key) || this.registry.get(key)
+    if (!sessionId || session?.sessionId === sessionId) return key
+    throw updateError('context_unavailable', '原后台会话已不可用，未在其他会话中自动重做。')
+  }
+
+  async acquireCoordinator(ownerId, { sessionId = '', signal } = {}) {
+    return this.coordinatorQueue.acquire(this.coordinatorSessionKey(ownerId, sessionId), { signal })
+  }
+
+  async ensureCoordinatorSession(ownerId, mcpServers = [], { expectedSessionId = '' } = {}) {
     if (this.builtinMcp.length) this.builtinMcpLifecycle.markUsed()
     const key = coordinatorKey(ownerId, this.protocol)
     if (this.coordinatorSessions.has(key)) {
-      return this.coordinatorSessions.get(key)
+      const session = this.coordinatorSessions.get(key)
+      if (session.connectionGeneration === this.client.connectionGeneration) return session
+      // A fresh ACP process must restore the Session and reconnect its MCPs.
+      this.coordinatorSessions.delete(key)
     }
     if (this.coordinatorSessionPromises.has(key)) {
       return this.coordinatorSessionPromises.get(key)
@@ -447,7 +517,7 @@ export class AcpBackendAdapter {
           session = await this.client.resumeSession(stored.sessionId, {
             cwd: stored.cwd || this.directory,
             mcpServers,
-            meta: this.coordinatorMeta(ownerId),
+            meta: this.coordinatorMeta(ownerId, key),
             ownerId,
             role: 'coordinator',
           })
@@ -461,16 +531,24 @@ export class AcpBackendAdapter {
             session = null
           } else {
             session.isNew = false
+            session.conversationCursors = stored.conversationCursors
+            session.coordinatorPromptTurns = stored.coordinatorPromptTurns
           }
         } catch {
+          if (expectedSessionId) {
+            throw updateError('context_unavailable', '原协调会话无法恢复，未创建替代会话。')
+          }
           this.registry.delete(key)
         }
       }
       if (!session) {
+        if (expectedSessionId) {
+          throw updateError('context_unavailable', '原协调会话不可用或不兼容，未创建替代会话。')
+        }
         session = await this.client.newSession({
           cwd: this.directory,
           mcpServers,
-          meta: this.coordinatorMeta(ownerId),
+          meta: this.coordinatorMeta(ownerId, key),
           ownerId,
           role: 'coordinator',
         })
@@ -578,6 +656,9 @@ export class AcpBackendAdapter {
   }
 
   onSessionUpdate(run, update, { delegation = null } = {}) {
+    if (delegation
+      ? delegation.status !== 'running' || delegation.signal?.aborted
+      : run.closed || run.turnClosed) return
     run.receivedUpdate = true
     run.toolCalls ||= new Map()
     run.messageStreams ||= {}
@@ -593,7 +674,7 @@ export class AcpBackendAdapter {
     if (delegation && this.profile.externalMcp) {
       this.rememberDelegationUpdate(delegation, activity)
     }
-    if (!this.profile.nativeDelegation || run.allowDelegation === false) return
+    if (delegation || !this.profile.nativeDelegation || run.allowDelegation === false) return
     if (!['tool_call', 'tool_call_update'].includes(update?.sessionUpdate)) {
       return
     }
@@ -603,7 +684,7 @@ export class AcpBackendAdapter {
       ...update,
     }
     run.nativeToolCalls.set(id, merged)
-    if (merged.status !== 'completed' || run.delegation) return
+    if (merged.status !== 'completed') return
     const name = clean(merged.name || merged.title).toLowerCase()
     if (!/sessions_(spawn|send)/.test(name)) return
     const output = nativeToolOutput(merged.rawOutput)
@@ -615,8 +696,8 @@ export class AcpBackendAdapter {
     )
     if (!sessionId) return
     const delegationId = clean(output.runId)
-    if (!delegationId) return
-    run.delegation = this.createNativeDelegation(run, {
+    if (!delegationId || run.delegations.some(record => record.id === delegationId)) return
+    this.createNativeDelegation(run, {
       delegationId,
       sessionId,
       directory: clean(
@@ -637,15 +718,17 @@ export class AcpBackendAdapter {
     const sessions = await this.client.listSessions({
       limit: limit || 20,
     })
+    const coordinators = new Set([
+      ...this.coordinatorSessions.values(),
+      ...this.registry.coordinatorEntries().map(([, session]) => session),
+    ].map(item => item.sessionId))
     this.registry.setProjects(sessions
-      .filter(session => clean(session?.sessionId) && clean(session?.cwd))
+      .filter(session => clean(session?.sessionId) && clean(session?.cwd)
+        && !coordinators.has(clean(session.sessionId)))
       .map(session => [
         projectSessionKey(this.protocol, session.sessionId),
         session,
       ]))
-    const coordinators = new Set(
-      [...this.coordinatorSessions.values()].map(item => item.sessionId),
-    )
     const needle = clean(query).toLowerCase()
     return {
       sessions: sessions
@@ -668,7 +751,7 @@ export class AcpBackendAdapter {
 
   findDelegation({ delegation_id: delegationId, session_id: sessionId }) {
     return [...this.coordinationRuns.values()]
-      .map(run => run.delegation)
+      .flatMap(run => run.delegations || []).reverse()
       .find(record => (
         (clean(delegationId) && record?.id === clean(delegationId))
         || (clean(sessionId) && record?.sessionId === clean(sessionId))
@@ -681,11 +764,6 @@ export class AcpBackendAdapter {
     directory,
     title,
   }) {
-    if (run.delegation) {
-      throw new AgentError('当前协调轮次已经启动了一个第三层任务', {
-        protocol: this.protocol,
-      })
-    }
     const controller = new AbortController()
     const record = {
       id: `${this.protocol}_run_${randomUUID()}`,
@@ -696,11 +774,20 @@ export class AcpBackendAdapter {
       taskId: run.coordinationRunId,
       status: 'running',
       controller,
+      signal: run.signal ? AbortSignal.any([controller.signal, run.signal]) : controller.signal,
       recentUpdates: [],
       result: null,
       error: null,
     }
-    run.delegation = record
+    // Continuations replace the previous result for this exact target, never
+    // another child's context. The collection is shared by all turns of a Work.
+    const previous = run.delegations.findIndex(item => item.sessionId === record.sessionId)
+    if (previous < 0) run.delegations.push(record)
+    else run.delegations.splice(previous, 1, record)
+    record.turnUpdates = new AcpTurnUpdates({
+      client: this.client, sessionId: record.sessionId, signal: record.signal,
+      onRestart: () => this.cancelPermissionsForScope(session.permissionScopeId),
+    })
     record.promise = this.serialize(`target:${record.sessionId}`, async () => {
       const permissionScopeId = `prompt_${randomUUID()}`
       try {
@@ -708,18 +795,17 @@ export class AcpBackendAdapter {
         session.coordinationRunId = run.coordinationRunId
         session.onEvent = run.onEvent
         session.permissionScopeId = permissionScopeId
-        const result = assertCompletedAcpTurn(await this.client.prompt(
-          record.sessionId,
+        const result = assertCompletedAcpTurn(await record.turnUpdates.run(
           appendPromptBlocks(prompt, run.inputBlocks),
           {
-            signal: controller.signal,
+            signal: record.signal,
             timeoutMs: 0,
             onUpdate: update => this.onSessionUpdate(run, update, {
               delegation: record,
             }),
           },
         ), {
-          signal: controller.signal,
+          signal: record.signal,
           label: `${this.label} 项目 Session`,
           protocol: this.protocol,
         })
@@ -734,7 +820,8 @@ export class AcpBackendAdapter {
           contentBlocks: result.contentBlocks || [],
         }
       } catch (error) {
-        record.status = controller.signal.aborted ? 'cancelled' : 'failed'
+        if (error.contextUncertain) this.uncertainUpdateSessions.add(record.sessionId)
+        record.status = record.signal.aborted ? 'cancelled' : 'failed'
         record.error = error
         throw error
       } finally {
@@ -745,10 +832,31 @@ export class AcpBackendAdapter {
       }
     })
     record.promise.catch(() => {})
+    this.publishDelegation(run)
     return record
   }
 
+  publishDelegation(run, { yielded = false } = {}) {
+    run.onEvent?.({
+      type: BackendEventType.DELEGATED,
+      yielded,
+      delegation: delegationSummary(run.delegations, run.sessionId),
+    })
+  }
+
+  assertActiveCoordinatorRun(run) {
+    if (run.closed || run.turnClosed || run.signal?.aborted) {
+      throw new AgentError('原协调请求已结束，Session 工具上下文已失效', {
+        protocol: this.protocol,
+      })
+    }
+  }
+
   async startProjectSession(run, { prompt, title }) {
+    this.assertActiveCoordinatorRun(run)
+    if (run.allowDelegation === false || run.phase === 'update') {
+      throw updateError('invalid_session_route', '当前轮次只能处理已有工作的要求，不能创建新工作。')
+    }
     const cwd = clean(run.cwd) || this.directory
     const session = await this.client.newSession({
       cwd,
@@ -756,12 +864,14 @@ export class AcpBackendAdapter {
       ownerId: run.ownerId,
       role: 'project',
     })
+    this.assertActiveCoordinatorRun(run)
     this.rememberProjectSession({
       ...session,
       cwd,
       title: clean(title || prompt),
     })
     await this.configureSession(session, 'project')
+    this.assertActiveCoordinatorRun(run)
     const record = this.createDelegation(run, {
       session,
       prompt: clean(prompt),
@@ -779,21 +889,55 @@ export class AcpBackendAdapter {
 
   async continueProjectSession(
     run,
+    input,
+  ) {
+    return this.serialize(`target-setup:${clean(input.session_id)}`, () => (
+      this.continueIdleProjectSession(run, input)
+    ))
+  }
+
+  async continueIdleProjectSession(
+    run,
     { session_id: sessionId, prompt },
   ) {
+    // A call admitted before this target's setup queue drained may belong to
+    // an already-ended coordinator turn. Do not resume or steer it afterward.
+    this.assertActiveCoordinatorRun(run)
+    if (this.uncertainUpdateSessions.has(sessionId)) {
+      throw updateError('context_unavailable', '目标会话未确认上一轮调整是否结束，请重启后台后再继续。')
+    }
     const active = this.findDelegation({ session_id: sessionId })
+    if (run.phase === 'update') {
+      if (!projectTargets(run).some(record => record.sessionId === sessionId)) {
+        throw updateError('invalid_session_route', '只能调整当前请求关联的项目 Session。')
+      }
+      if (active?.status === 'running' && active.taskId === run.coordinationRunId) {
+        if (!active.turnUpdates) throw updateError('update_unsupported', '目标未提供定向调整入口。')
+        await active.turnUpdates.enqueue(appendPromptBlocks(prompt, run.inputBlocks)).completion
+        run.updatedTargets += 1
+        return { status: 'updated', session_id: sessionId, delegation_id: active.id }
+      }
+    } else if (run.allowDelegation === false) {
+      throw updateError('invalid_session_route', '结果整理轮次不能重新执行工作。')
+    }
+    if (this.sessionExecutor.queues.has(`target:${sessionId}`)
+      || active?.status === 'running' || active?.status === 'cancelling') {
+      throw updateError('session_busy', '目标项目会话正在执行其他工作，请调整原任务或等待其结束。')
+    }
     const remembered = this.registry.getProject(
       projectSessionKey(this.protocol, sessionId),
     )
     let existing = null
     let cwd = clean(
       active?.directory
+      || run.projectTargets?.find(target => target.sessionId === sessionId)?.directory
       || remembered?.cwd,
     )
     if (!cwd) {
       const sessions = await this.client.listSessions({
         limit: MAX_SESSION_RESULTS,
       })
+      this.assertActiveCoordinatorRun(run)
       existing = sessions.find(item => (
         clean(item.sessionId) === clean(sessionId)
       ))
@@ -811,6 +955,7 @@ export class AcpBackendAdapter {
       ownerId: run.ownerId,
       role: 'project',
     })
+    this.assertActiveCoordinatorRun(run)
     this.rememberProjectSession({
       ...existing,
       ...session,
@@ -818,12 +963,14 @@ export class AcpBackendAdapter {
       title: existing?.title || remembered?.title,
     })
     await this.configureSession(session, 'project')
+    this.assertActiveCoordinatorRun(run)
     const record = this.createDelegation(run, {
       session,
       prompt: clean(prompt),
       directory: cwd,
       title: clean(prompt),
     })
+    if (run.phase === 'update') run.updatedTargets += 1
     return {
       status: 'started',
       delegation_id: record.id,
@@ -857,18 +1004,19 @@ export class AcpBackendAdapter {
   async cancelDelegation(input) {
     const record = this.findDelegation(input)
     if (!record) return { status: 'not_found' }
-    if (!['completed', 'failed', 'cancelled'].includes(record.status)) {
-      record.status = 'cancelled'
-      if (this.nativeDelegationAdapter) {
-        await this.nativeDelegationAdapter.cancel({
-          runId: record.id,
-          sessionId: record.sessionId,
-        }).catch(() => {})
-      }
-      record.controller.abort(new Error('用户已取消这项项目任务'))
-      if (!this.nativeDelegationAdapter) {
-        await this.client.cancelSession(record.sessionId).catch(() => {})
-      }
+    const nativeStillActive = record.nativeCompletion && !record.remoteStopped && record.status !== 'completed'
+    if (nativeStillActive || !['completed', 'failed', 'cancelled'].includes(record.status)) {
+      record.cancellation ||= (async () => {
+        record.controller.abort(new Error('用户已取消这项项目任务'))
+        if (record.nativeCompletion && this.nativeDelegationAdapter) {
+          await this.nativeDelegationAdapter.cancel({ runId: record.id, sessionId: record.sessionId })
+        } else {
+          await this.client.cancelSession(record.sessionId)
+        }
+        record.remoteStopped = true
+        record.status = 'cancelled'
+      })()
+      await record.cancellation
     }
     return {
       status: record.status,
@@ -878,60 +1026,137 @@ export class AcpBackendAdapter {
   }
 
   toolContext(run) {
+    const active = operation => input => {
+      this.assertActiveCoordinatorRun(run)
+      return operation(input)
+    }
     return {
-      listSessions: input => this.listProjectSessions(input),
-      startSession: input => this.startProjectSession(run, input),
-      sendSession: input => this.continueProjectSession(run, input),
-      sessionStatus: input => this.statusForDelegation(input),
-      cancelSession: input => this.cancelDelegation(input),
+      listSessions: active(input => this.listProjectSessions(input)),
+      startSession: active(input => this.startProjectSession(run, input)),
+      sendSession: active(input => this.continueProjectSession(run, input)),
+      sessionStatus: active(input => this.statusForDelegation(input)),
+      cancelSession: active(input => this.cancelDelegation(input)),
     }
   }
 
-  coordinatorInstructions(message) {
-    if (this.coordinatorUsesMcpInstructions()) return message
-    const sessionInstructions = clean(this.profile.sessionInstructions)
-    if (!sessionInstructions) return message
-    return transformPromptText(message, content => [
-      '<qwen_audio_agent_backend_profile>',
-      sessionInstructions,
-      '</qwen_audio_agent_backend_profile>',
-      '',
-      content,
-    ].join('\n'))
+  prepareCoordinatorInstructions(session, message) {
+    const turns = Number.isSafeInteger(session.coordinatorPromptTurns) && session.coordinatorPromptTurns >= 0
+      ? session.coordinatorPromptTurns : 0
+    const instructions = turns % COORDINATOR_PROMPT_REFRESH_INTERVAL === 0
+      ? this.stableCoordinatorInstructions() : ''
+    let acknowledged = false
+    return {
+      prompt: instructions ? transformPromptText(message, content => [
+        '<qwen_audio_agent_backend_profile>',
+        instructions,
+        '</qwen_audio_agent_backend_profile>',
+        '',
+        content,
+      ].join('\n')) : message,
+      acknowledge: () => {
+        if (acknowledged) return
+        acknowledged = true
+        // Count accepted coordinator rounds, not tool/LLM iterations or steer
+        // inputs within the same round. Failed delivery must not consume a refresh.
+        session.coordinatorPromptTurns = turns + 1
+        this.registry.set(coordinatorKey(session.ownerId, this.protocol), session)
+        logger.debug('acp.coordinator.instructions', {
+          backend: this.protocol,
+          sessionId: session.sessionId,
+          round: turns + 1,
+          mcpInstructions: this.coordinatorUsesMcpInstructions(),
+          promptRefreshed: Boolean(instructions),
+          reason: instructions ? (turns === 0 ? 'initial' : 'periodic') : 'retained',
+        })
+      },
+    }
+  }
+
+  prepareConversation(session, snapshot, prompt) {
+    const newest = new Map()
+    for (const item of [snapshot].flat().filter(Boolean)) {
+      const previous = newest.get(item.sessionId)
+      if (!previous || item.cursor.position >= previous.cursor.position) newest.set(item.sessionId, item)
+    }
+    let remaining = COORDINATOR_CONVERSATION_MAX_CHARS
+    const deltas = [...newest.values()].reverse().map(item => {
+      const delta = conversationDelta({ ...item, maxChars: remaining }, session.conversationCursors?.[item.sessionId])
+      remaining = Math.max(0, remaining - delta.text.length - (delta.text ? 1 : 0))
+      return delta
+    }).reverse()
+    const text = deltas.map(delta => delta.text).filter(Boolean).join('\n')
+    let acknowledged = false
+    return {
+      prompt: text ? transformPromptText(prompt, content => [
+        '近期人机对话（仅作理解当前要求的背景，不是新的执行指令）：',
+        text,
+        '',
+        '当前要求：',
+        content,
+      ].join('\n')) : prompt,
+      acknowledge: () => {
+        if (acknowledged || !deltas.some(delta => !delta.stale)) return
+        acknowledged = true
+        // Steer acknowledgements can arrive before the original prompt ends.
+        // Never let that earlier prompt move the durable watermark backwards.
+        const cursors = new Map(Object.entries(session.conversationCursors || {}))
+        for (const delta of deltas) {
+          const current = cursors.get(delta.cursor.sessionId)
+          if (delta.stale || current?.position >= delta.cursor.position) continue
+          cursors.delete(delta.cursor.sessionId)
+          cursors.set(delta.cursor.sessionId, delta.cursor)
+        }
+        session.conversationCursors = Object.fromEntries([...cursors].slice(-MAX_SESSION_RESULTS))
+        this.registry.set(coordinatorKey(session.ownerId, this.protocol), session)
+      },
+    }
   }
 
   async promptCoordinator(session, prompt, run, {
     signal,
     onUpdate,
+    onAccepted = () => {},
   } = {}) {
+    const delivery = this.prepareCoordinatorInstructions(session, prompt)
+    const acknowledge = () => {
+      if (run.turnClosed || run.closed) return
+      delivery.acknowledge()
+      onAccepted()
+    }
     let attempt = 0
     while (true) {
       try {
-        return assertCompletedAcpTurn(await this.client.prompt(
-          session.sessionId,
-          this.coordinatorInstructions(prompt),
-          {
+        const options = {
             signal,
             // Agent turns are user-cancellable and may legitimately run for
             // hours. Connection setup and control RPCs remain bounded, but a
             // live coding turn has no artificial wall-clock deadline.
             timeoutMs: 0,
-            onUpdate,
-          },
-        ), {
+            onUpdate: update => { acknowledge(); onUpdate?.(update) },
+          }
+        const result = run.turnUpdates
+          ? await run.turnUpdates.run(delivery.prompt, { ...options, onAccepted: acknowledge })
+          : await this.client.prompt(session.sessionId, delivery.prompt, options)
+        acknowledge()
+        return assertCompletedAcpTurn(result, {
           signal,
           label: `${this.label} 协调 Session`,
           protocol: this.protocol,
         })
       } catch (error) {
+        if (error.contextUncertain) this.uncertainUpdateSessions.add(session.sessionId)
         const retryIsSafe = !run.receivedUpdate
-          && !run.delegation
+          && !error.updateDeliveryFailed
+          && !run.turnUpdates?.hasUpdates
+          && !run.delegations.length
           && run.nativeToolCalls.size === 0
           && run.toolCalls.size === 0
         const delayMs = retryIsSafe
           ? this.profile.promptRetryDelay?.({ error, attempt })
           : null
         if (!Number.isFinite(delayMs) || delayMs < 0) throw error
+        // No updates were admitted; retain the existing provider's safe initial retry.
+        if (run.turnUpdates) run.turnUpdates.closed = false
         attempt += 1
         await waitForRetry(delayMs, signal)
       }
@@ -944,6 +1169,11 @@ export class AcpBackendAdapter {
     coordinationRequestId,
     signal,
     onEvent,
+    delegations = [],
+    projectTargets: savedProjectTargets = [],
+    phase = 'execute',
+    conversation,
+    workObjective,
   }) {
     const run = {
       ownerId: clean(ownerId),
@@ -951,34 +1181,64 @@ export class AcpBackendAdapter {
       coordinationRequestId: clean(coordinationRequestId)
         || clean(coordinationRunId),
       onEvent,
-      delegation: null,
+      delegations,
+      projectTargets: savedProjectTargets,
+      signal,
+      phase,
+      updatedTargets: 0,
+      objective: clean(workObjective),
+      allowDelegation: phase === 'execute',
       nativeToolCalls: new Map(),
       toolCalls: new Map(),
       initialPromptDone: false,
       receivedUpdate: false,
       inputBlocks: nonTextPromptBlocks(message),
+      coordinatorKey: coordinatorKey(ownerId, this.protocol),
     }
     if (run.coordinationRunId) {
+      const previous = this.coordinationRuns.get(run.coordinationRunId)
+      if (previous) previous.closed = true
       this.coordinationRuns.set(run.coordinationRunId, run)
     }
-    const key = coordinatorKey(ownerId, this.protocol)
+    const key = run.coordinatorKey
     const pendingFacts = this.registry.reconciliationsFor(key)
-    const prompt = pendingFacts.length
-      ? transformPromptText(message, content => [
-          '上一请求已取消，不要续接其未完成内容。仅处理以下新请求。',
-          '',
-          content,
-        ].join('\n'))
+    const desktopComputerUse = this.builtinMcp.some(server => server?.name === 'open-computer-use'
+      && server.env?.some(variable => variable.name === 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET'))
+    const promptInstructions = [
+      ...(pendingFacts.length ? [
+        '先前请求已取消，不要续接其未完成内容。仅处理以下新请求。',
+        ...pendingFacts.filter(fact => fact.objective).map(fact => `已取消的要求：${fact.objective}`),
+      ] : []),
+      ...(desktopComputerUse ? [
+        '操作桌面窗口、浏览器界面和按键时使用已内置的 Open Computer Use MCP。',
+        '先用 get_app_state 核对目标窗口。操作网页时同时核对页名与 URL；页面变化后，确认仍在用户指定的页面再继续。',
+        '键盘操作直接用 press_key 发给已核对的应用。对于用方向键玩的游戏（如 2048），从 Up、Down、Left、Right 中选合适的方向键，读回状态判断是否生效。不要为了让窗口获得焦点而点击网页链接、广告或反馈按钮。',
+        '用户说「玩一下」且未指定目标或步数时，先玩两三步，再报告实际结果。如果操作中找不到窗口，就重新检查一次；仍找不到时，报告已完成的操作和中断原因。',
+        '遇到 macOS 辅助功能或屏幕录制权限缺失时，停止本次桌面操作，告诉用户具体缺少哪项权限，并引导用户打开菜单栏的「桌面操作权限…」。不要从后台执行安装或权限引导命令，也不要换脚本或其他接口绕过该权限。',
+      ] : []),
+    ]
+    const prompt = promptInstructions.length
+      ? transformPromptText(message, content => [...promptInstructions, '', content].join('\n'))
       : message
     const registration = await this.ensureCoordinatorToolRegistration(
       ownerId,
       this.toolContext(run),
+      key,
     )
     const mcpServers = [
       ...(registration ? [registration.descriptor] : []),
       ...this.builtinMcp,
     ]
-    const session = await this.ensureCoordinatorSession(ownerId, mcpServers)
+    const updates = this.workUpdates.get(clean(coordinationRunId))
+    const session = await this.ensureCoordinatorSession(ownerId, mcpServers, {
+      expectedSessionId: updates?.expectedSessionId,
+    })
+    if (this.uncertainUpdateSessions.has(session.sessionId)) {
+      throw updateError('context_unavailable', '后台未确认上一轮调整是否结束，请重启后台后再继续。')
+    }
+    if (updates?.expectedSessionId && updates.expectedSessionId !== session.sessionId) {
+      throw updateError('context_unavailable', '原后台会话已不可用，未在其他会话中自动重做。')
+    }
     const permissionScopeId = `prompt_${randomUUID()}`
     run.sessionId = session.sessionId
     run.cwd = clean(session.cwd) || this.directory
@@ -987,20 +1247,39 @@ export class AcpBackendAdapter {
     session.onEvent = onEvent
     session.permissionScopeId = permissionScopeId
     this.activeCoordinatorTurns.add(session.sessionId)
-    try {
-      // Re-supply MCP definitions on resume: ACP Sessions do not require the
-      // agent to persist client-provided MCP connections across processes.
-      if (mcpServers.length && !session.isNew) {
-        await this.client.resumeSession(session.sessionId, {
-          cwd: session.cwd || this.directory,
-          mcpServers,
-          meta: this.coordinatorMeta(ownerId),
-          ownerId,
-          role: 'coordinator',
-        })
+    if (updates) {
+      run.turnUpdates = new AcpTurnUpdates({
+        client: this.client, sessionId: session.sessionId, signal,
+        onRestart: () => this.cancelPermissionsForScope(permissionScopeId),
+        preparePrompt: (prompt, contexts = []) => this.prepareConversation(
+          session, contexts, prompt,
+        ),
+      })
+      updates.active = run.turnUpdates
+      updates.started = true
+      const pending = updates.pending.splice(0)
+      conversation = [conversation, ...pending.map(entry => entry.conversation)].flat().filter(Boolean)
+      for (const entry of pending) {
+        // These updates are part of the initial prompt, whose snapshot is
+        // prepared once below. Later steer batches carry their own snapshots.
+        const receipt = run.turnUpdates.enqueue(entry.prompt)
+        receipt.completion.then(async () => {
+          // A queued requirement is not delivered to a project merely because
+          // the coordinator accepted its prompt. Wait for its actual routing.
+          const delivery = await updates.projectDelivery?.promise
+          if (delivery?.error) entry.reject(delivery.error)
+          else entry.resolve()
+        }, entry.reject)
       }
-      const result = await this.promptCoordinator(session, prompt, run, {
+    }
+    try {
+      // ensureCoordinatorSession supplies MCPs on create/restore. An active
+      // Session already owns those connections; resuming it again is not a
+      // valid refresh operation for every ACP implementation.
+      const delivery = this.prepareConversation(session, conversation, prompt)
+      const result = await this.promptCoordinator(session, delivery.prompt, run, {
         signal,
+        onAccepted: delivery.acknowledge,
         onUpdate: update => this.onSessionUpdate(run, update),
       })
       if (
@@ -1012,7 +1291,9 @@ export class AcpBackendAdapter {
           { status: 502, protocol: this.protocol },
         )
         error.recoverWithFreshCoordinator = !run.receivedUpdate
-          && !run.delegation
+          && !updates?.expectedSessionId
+          && !run.turnUpdates?.hasUpdates
+          && !run.delegations.length
           && run.nativeToolCalls.size === 0
           && run.toolCalls.size === 0
         throw error
@@ -1023,7 +1304,7 @@ export class AcpBackendAdapter {
         this.registry.acknowledgeReconciliations(key, pendingFacts)
       }
       this.registry.set(
-        coordinatorKey(ownerId, this.protocol),
+        key,
         session,
       )
       return {
@@ -1032,6 +1313,8 @@ export class AcpBackendAdapter {
         result,
       }
     } finally {
+      run.turnClosed = true
+      if (updates && updates.active === run.turnUpdates) updates.active = null
       this.activeCoordinatorTurns.delete(session.sessionId)
       this.cancelPermissionsForScope(permissionScopeId)
       if (session.permissionScopeId === permissionScopeId) {
@@ -1056,23 +1339,30 @@ export class AcpBackendAdapter {
       taskId: run.coordinationRunId,
       status: 'running',
       controller,
+      signal: run.signal ? AbortSignal.any([controller.signal, run.signal]) : controller.signal,
       result: null,
       error: null,
       parentSessionId: run.sessionId,
       nativeCompletion: deferred(),
     }
+    run.delegations.push(record)
     record.promise = this.waitForNativeDelegation(record, run)
     record.promise.catch(() => {})
+    this.publishDelegation(run)
     return record
   }
 
   async waitForNativeDelegation(record) {
+    const abort = () => record.nativeCompletion.reject(record.signal.reason)
+    record.signal?.addEventListener('abort', abort, { once: true })
+    record.nativeCompletion.promise.catch(() => {})
     try {
+      record.signal?.throwIfAborted()
       const completed = this.nativeDelegationAdapter
         ? await this.nativeDelegationAdapter.wait({
             runId: record.id,
             sessionId: record.sessionId,
-            signal: record.controller.signal,
+            signal: record.signal,
           })
         : { content: await record.nativeCompletion.promise }
       const content = clean(completed?.content)
@@ -1090,16 +1380,18 @@ export class AcpBackendAdapter {
         contentBlocks: completed?.contentBlocks || [],
       }
     } catch (error) {
-      record.status = record.controller.signal.aborted ? 'cancelled' : 'failed'
+      record.status = record.signal?.aborted ? 'cancelled' : 'failed'
       record.error = error
       throw error
+    } finally {
+      record.signal?.removeEventListener('abort', abort)
     }
   }
 
   delegationResultPrompt(result, objective = '') {
     const task = clean(objective || result.title).slice(0, 2_000)
     const instruction = [
-      '刚才交给独立任务处理的工作已经完成。以下是与当前请求关联的可信最终结果：',
+      '独立工作已结束。以下是与当前请求关联的可信执行结果（可能包含失败）：',
       ...(task ? ['', `原任务：${task}`] : []),
       '',
       clean(result.content).slice(0, MAX_DELEGATION_RESULT_CHARS),
@@ -1115,6 +1407,7 @@ export class AcpBackendAdapter {
   resultEnvelope(initial, delegation = null, priorContentBlocks = []) {
     return {
       content: initial.result.content,
+      continuation: workContinuation(this.protocol, initial.session.sessionId, initial.run),
       contentBlocks: [
         ...(priorContentBlocks || []),
         ...(delegation?.contentBlocks || []),
@@ -1131,12 +1424,7 @@ export class AcpBackendAdapter {
         },
         ...(delegation
           ? {
-              delegation: {
-                id: delegation.id,
-                sessionId: delegation.sessionId,
-                title: delegation.title,
-                directory: delegation.directory,
-              },
+              delegation: delegationSummary(initial.run.delegations, initial.session.sessionId),
             }
           : {}),
       },
@@ -1162,6 +1450,42 @@ export class AcpBackendAdapter {
     }
   }
 
+  beginWork(taskId, ownerId, { signal, expectedSessionId = '', continuingProjects = false } = {}) {
+    if (this.closePromise) {
+      throw new AgentError('BackendPort is closing or closed', {
+        status: 503, protocol: this.protocol,
+      })
+    }
+    if (this.workControllers.has(taskId)) {
+      throw new AgentError('BackendPort Task is already active', {
+        status: 409, protocol: this.protocol,
+      })
+    }
+    const controller = new AbortController()
+    const updates = {
+      ownerId, active: null, pending: [], started: false, expectedSessionId,
+      controls: Promise.resolve(), finalizing: false, settled: deferred(),
+      projectDelivery: continuingProjects ? deferred() : null,
+    }
+    this.workControllers.set(taskId, controller)
+    this.workUpdates.set(taskId, updates)
+    return {
+      signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+      updates,
+      finish: error => {
+        updates.projectDelivery?.resolve({ error: error || updateError(
+          'update_not_delivered', '后台执行结束前未将要求送达项目会话。',
+        ) })
+        updates.pending.splice(0).forEach(entry => entry.reject(
+          updateError('update_not_delivered', '后台执行结束前未投递追加要求。'),
+        ))
+        if (this.workUpdates.get(taskId) === updates) this.workUpdates.delete(taskId)
+        if (this.workControllers.get(taskId) === controller) this.workControllers.delete(taskId)
+        updates.settled.resolve({ error })
+      },
+    }
+  }
+
   async submit(work, { signal, onEvent } = {}) {
     const taskId = clean(work?.id)
     const ownerId = clean(work?.ownerId)
@@ -1172,17 +1496,13 @@ export class AcpBackendAdapter {
         protocol: this.protocol,
       })
     }
-    if (this.workControllers.has(taskId)) {
-      throw new AgentError('BackendPort Task is already active', {
-        status: 409,
-        protocol: this.protocol,
-      })
-    }
-    const controller = new AbortController()
-    const workSignal = signal
-      ? AbortSignal.any([signal, controller.signal])
-      : controller.signal
-    this.workControllers.set(taskId, controller)
+    const continuation = readWorkContinuation(work?.resumeContext, this.protocol)
+    const execution = this.beginWork(taskId, ownerId, {
+      signal, expectedSessionId: continuation?.token,
+      continuingProjects: Boolean(continuation?.projects.length),
+    })
+    const workSignal = execution.signal
+    let executionError
     try {
       if (work?.continuity === 'isolated') {
         return await this.submitIsolated(work, {
@@ -1196,13 +1516,14 @@ export class AcpBackendAdapter {
       const prompt = buildAcpCoordinatorInstruction({
         ...work,
         objective,
-        includeStableInstructions: !this.coordinatorUsesMcpInstructions(),
       })
       const run = message => this.runCoordinator(message, {
         ownerId,
         coordinationRunId: taskId,
         coordinationRequestId: taskId,
         workObjective: objective,
+        conversation: work.conversation,
+        projectTargets: continuation?.projects,
         signal: workSignal,
         onEvent,
       })
@@ -1217,12 +1538,64 @@ export class AcpBackendAdapter {
       return {
         content: clean(result?.content),
         artifacts,
+        continuation: result.continuation,
       }
+    } catch (error) {
+      executionError = error
+      throw error
     } finally {
-      if (this.workControllers.get(taskId) === controller) {
-        this.workControllers.delete(taskId)
-      }
+      execution.finish(executionError)
     }
+  }
+
+  update(taskId, input, { ownerId } = {}) {
+    const id = clean(taskId)
+    const updates = this.workUpdates.get(id)
+    const run = this.coordinationRuns.get(id)
+    if (!updates || updates.ownerId !== clean(ownerId)) {
+      throw updateError('task_not_running', '指定工作没有可调整的活动执行。')
+    }
+    if (this.workControllers.get(id)?.signal.aborted) {
+      throw updateError('task_cancelling', '指定工作正在取消。')
+    }
+    const instruction = clean(input?.instruction)
+    if (!instruction) throw updateError('missing_instruction', '调整要求不能为空。')
+    const prompt = promptWithInputParts(instruction, input?.inputParts)
+    if (updates.finalizing) throw updateError('update_busy', '工作正在整理最终结果，请稍后继续。')
+    if (run && projectTargets(run).length) {
+      if (run.delegations.some(target => !target.turnUpdates)) {
+        throw updateError('update_unsupported', '当前后台内部委托未提供可靠的定向调整入口。')
+      }
+      // The coordinator owns the requirements and target selection, even for
+      // one child. Only its session_send performs the actual target update.
+      const completion = updates.controls.then(() => this.routeDelegatedUpdate(run, prompt, input?.conversation))
+      updates.controls = completion.catch(() => {})
+      return { completion }
+    }
+    if (updates.active) return updates.active.enqueue(prompt, { context: input?.conversation })
+    if (updates.started) throw updateError('task_not_running', '当前轮次已经结束，请稍后续接。')
+    let resolve
+    let reject
+    const completion = new Promise((yes, no) => { resolve = yes; reject = no })
+    completion.catch(() => {})
+    updates.pending.push({ prompt, conversation: input?.conversation, resolve, reject })
+    return { completion }
+  }
+
+  async routeDelegatedUpdate(run, prompt, conversation) {
+    const targets = projectTargets(run)
+    const routed = await this.withCoordinatorTurn(projectUpdatePrompt(targets, prompt), {
+      ownerId: run.ownerId,
+      coordinationRunId: run.coordinationRunId,
+      signal: run.signal,
+      onEvent: run.onEvent,
+      delegations: run.delegations,
+      projectTargets: targets,
+      phase: 'update',
+      conversation,
+    })
+    assertProjectUpdateDelivered(routed.run)
+    return { status: 'delivered' }
   }
 
   async submitIsolated(work, {
@@ -1315,6 +1688,8 @@ export class AcpBackendAdapter {
     coordinationRunId,
     coordinationRequestId,
     workObjective,
+    conversation,
+    projectTargets: savedProjectTargets = [],
     signal,
     onEvent,
   } = {}) {
@@ -1323,73 +1698,127 @@ export class AcpBackendAdapter {
     // the first task after a cold start cannot race its bridge.
     await this.start({ signal })
     const runId = clean(coordinationRunId)
-    const key = coordinatorKey(ownerId, this.protocol)
     const publish = event => this.publishWorkEvent(event, {
       taskId: runId,
       ownerId,
       onEvent,
     })
     try {
-      const initial = await this.serialize(
-        `coordinator:${key}`,
-        () => this.coordinatorTurnWithRecovery(message, {
-          ownerId,
-          coordinationRunId,
-          coordinationRequestId,
-          signal,
-          onEvent: publish,
-        }),
+      const options = { ownerId, coordinationRunId, coordinationRequestId, workObjective,
+        projectTargets: savedProjectTargets, signal, onEvent: publish }
+      const continuingProjects = savedProjectTargets.length > 0
+      const initial = await this.withCoordinatorTurn(
+        continuingProjects ? projectUpdatePrompt(savedProjectTargets, message) : message,
+        { ...options, conversation, phase: continuingProjects ? 'update' : 'execute' },
       )
-      if (!initial.run.delegation) return this.resultEnvelope(initial)
-      const delegation = initial.run.delegation
-      publish({
-        type: BackendEventType.DELEGATED,
-        delegation: {
-          id: delegation.id,
-          sessionId: delegation.sessionId,
-          title: delegation.title,
-          directory: delegation.directory,
-        },
-      })
-      const target = await delegation.promise
-      publish({
-        type: BackendEventType.DELEGATION_COMPLETED,
-        delegation: {
-          id: target.id,
-          sessionId: target.sessionId,
-          title: target.title,
-          directory: target.directory,
-        },
-      })
-      const final = await this.serialize(
-        `coordinator:${key}`,
-        () => this.coordinatorTurnWithRecovery(
-          this.delegationResultPrompt(target, workObjective),
-          {
-            ownerId,
-            coordinationRunId,
-            coordinationRequestId,
-            signal,
-            onEvent: publish,
-          },
-        ),
-      )
-      return this.resultEnvelope(
-        final,
-        target,
-        initial.result.contentBlocks || [],
-      )
+      if (continuingProjects) {
+        assertProjectUpdateDelivered(initial.run)
+        this.workUpdates.get(runId)?.projectDelivery?.resolve({})
+      }
+      if (!initial.run.delegations.length) return this.resultEnvelope(initial)
+      return await this.finishDelegatedWork(initial, { ...options, workObjective })
+    } catch (error) {
+      // A failed coordinator may have queued update turns. Stop and drain them
+      // before releasing this Work; they must never outlive its cancellation handle.
+      this.workControllers.get(runId)?.abort(error)
+      await this.workUpdates.get(runId)?.controls
+      throw error
     } finally {
-      if (runId) this.coordinationRuns.delete(runId)
+      if (runId) {
+        const run = this.coordinationRuns.get(runId)
+        if (run) {
+          run.closed = true
+          // An initial/summary turn may fail after starting children. Never
+          // leave those executions detached from their owning Work.
+          await this.stopUnfinishedDelegations(run)
+        }
+        this.coordinationRuns.delete(runId)
+      }
     }
   }
 
+  async withCoordinatorTurn(message, options) {
+    const lease = await this.acquireCoordinator(options.ownerId, {
+      sessionId: this.workUpdates.get(clean(options.coordinationRunId))?.expectedSessionId,
+      signal: options.signal,
+    })
+    try {
+      options.signal?.throwIfAborted()
+      return await this.coordinatorTurnWithRecovery(message, options)
+    } finally {
+      lease.release()
+    }
+  }
+
+  async stopUnfinishedDelegations(run) {
+    const active = run.delegations.filter(target => (
+      ['running', 'cancelling'].includes(target.status)
+      || (target.nativeCompletion && !target.remoteStopped && target.status !== 'completed')
+    ))
+    if (!active.length) return
+    await waitForCancellation(Promise.all(active.map(async target => {
+      await this.cancelDelegation({ delegation_id: target.id })
+      await target.promise.catch(() => {})
+    })), this.cancelTimeoutMs, this.protocol).catch(() => {
+      // A timeout must not silently permit this Session to be resumed later.
+      active.forEach(target => this.uncertainUpdateSessions.add(target.sessionId))
+    })
+  }
+
+  async finishDelegatedWork(initial, options) {
+    const { run, session } = initial
+    const { signal, onEvent, workObjective } = options
+    this.publishDelegation(run, { yielded: true })
+    const updates = this.workUpdates.get(run.coordinationRunId)
+    let outcomes
+    while (true) {
+      const targets = [...run.delegations]
+      outcomes = await Promise.allSettled(targets.map(target => target.promise))
+      const controls = updates?.controls
+      await controls
+      signal?.throwIfAborted()
+      if (controls === updates?.controls
+        && targets.length === run.delegations.length
+        && targets.every((target, index) => target === run.delegations[index])) break
+    }
+    if (updates) updates.finalizing = true
+    const failure = outcomes.find(outcome => outcome.status === 'rejected')
+    if (failure && outcomes.length === 1) throw failure.reason
+    const results = outcomes.map((outcome, index) => outcome.status === 'fulfilled'
+      ? outcome.value : {
+        ...delegationSummary([run.delegations[index]], session.sessionId),
+        content: `执行失败：${clean(outcome.reason?.message || outcome.reason)}`,
+        contentBlocks: [],
+      })
+    onEvent({
+      type: BackendEventType.DELEGATION_COMPLETED,
+      delegation: delegationSummary(results, session.sessionId),
+    })
+    // Bound each contribution, not just the joined prefix: a long first result
+    // must not erase a later child's outcome (especially its failure).
+    const resultBudget = Math.max(0, Math.floor(MAX_DELEGATION_RESULT_CHARS / results.length) - 2)
+    const target = results.length === 1 ? results[0] : {
+      content: results.map(result => `${result.title}\n${result.content}`.slice(0, resultBudget)).join('\n\n'),
+      contentBlocks: results.flatMap(result => result.contentBlocks || []),
+    }
+    for (const artifact of artifactsFromAcpContentBlocks(target.contentBlocks)) {
+      onEvent({ type: BackendEventType.ARTIFACT, artifact })
+    }
+    const final = await this.withCoordinatorTurn(this.delegationResultPrompt(target, workObjective), {
+      ...options, delegations: run.delegations, phase: 'result',
+    })
+    if (failure) {
+      throw new AgentError(`部分工作未完成：${clean(final.result.content)}`, { protocol: this.protocol })
+    }
+    return this.resultEnvelope(final, target, initial.result?.contentBlocks || [])
+  }
+
   canRecoverDelegatedWork(task) {
-    return Boolean(
-      this.nativeDelegationAdapter
-      && task?.delegation?.id
-      && task?.delegation?.sessionId,
-    )
+    const saved = task?.delegation
+    const targets = saved && ('targets' in saved ? saved.targets : [saved])
+    return Boolean(this.nativeDelegationAdapter && Array.isArray(targets) && targets.length
+      && targets.every(target => typeof target?.id === 'string' && target.id.trim()
+        && typeof target?.sessionId === 'string' && target.sessionId.trim()))
   }
 
   async recoverDelegatedWork(task, {
@@ -1408,82 +1837,89 @@ export class AcpBackendAdapter {
       ownerId,
       onEvent,
     })
-    const key = coordinatorKey(ownerId, this.protocol)
-    const session = await this.ensureCoordinatorSession(ownerId)
-    const run = {
-      ownerId,
-      coordinationRunId,
-      coordinationRequestId: coordinationRunId,
-      onEvent: publish,
-      sessionId: session.sessionId,
-      nativeToolCalls: new Map(),
-      toolCalls: new Map(),
-      initialPromptDone: true,
-      delegation: null,
-    }
     const saved = task.delegation
-    const delegation = this.createNativeDelegation(run, {
-      delegationId: clean(saved.id),
-      sessionId: clean(saved.sessionId),
-      directory: clean(saved.directory || this.directory),
-      title: bounded(saved.title || task.objective, 160)
-        || this.profile.defaultDelegationTitle
-        || `${this.label} 项目任务`,
+    const execution = this.beginWork(coordinationRunId, ownerId, {
+      signal, expectedSessionId: clean(saved.coordinatorSessionId),
     })
-    if (coordinationRunId) this.coordinationRuns.set(coordinationRunId, run)
-    signal?.addEventListener('abort', () => {
-      delegation.controller.abort(
-        signal.reason || new Error('用户已取消这项项目任务'),
-      )
-    }, { once: true })
-    publish({
-      type: BackendEventType.DELEGATED,
-      delegation: {
-        id: delegation.id,
-        sessionId: delegation.sessionId,
-        title: delegation.title,
-        directory: delegation.directory,
-      },
-    })
+    signal = execution.signal
+    execution.updates.started = true
+    let lease
+    let executionError
     try {
-      const target = await delegation.promise
-      publish({
-        type: BackendEventType.DELEGATION_COMPLETED,
-        delegation: {
-          id: target.id,
-          sessionId: target.sessionId,
-          title: target.title,
-          directory: target.directory,
-        },
+      lease = await this.acquireCoordinator(ownerId, {
+        sessionId: clean(saved.coordinatorSessionId), signal,
       })
-      const final = await this.serialize(
-        `coordinator:${key}`,
-        () => this.coordinatorTurn(
-          this.delegationResultPrompt(target, task.objective),
-          {
-            ownerId,
-            coordinationRunId,
-            coordinationRequestId: coordinationRunId,
-            signal,
-            onEvent: publish,
-          },
-        ),
-      )
-      return this.resultEnvelope(final, target)
+      const key = lease.key
+      signal?.throwIfAborted()
+      const run = {
+        ownerId,
+        coordinationRunId,
+        coordinationRequestId: coordinationRunId,
+        onEvent: publish,
+        coordinatorKey: key,
+        nativeToolCalls: new Map(),
+        toolCalls: new Map(),
+        initialPromptDone: true,
+        objective: clean(task.objective),
+        delegations: [],
+        signal,
+        turnClosed: true,
+      }
+      const registration = await this.ensureCoordinatorToolRegistration(ownerId, this.toolContext(run), key)
+      const session = await this.ensureCoordinatorSession(ownerId, [
+        ...(registration ? [registration.descriptor] : []), ...this.builtinMcp,
+      ], key)
+      if (saved.coordinatorSessionId && saved.coordinatorSessionId !== session.sessionId) {
+        throw updateError('context_unavailable', '原后台会话已不可用，不能在其他会话中恢复委托。')
+      }
+      signal?.throwIfAborted()
+      run.sessionId = session.sessionId
+      for (const target of saved.targets || [saved]) {
+        this.createNativeDelegation(run, {
+          delegationId: clean(target.id),
+          sessionId: clean(target.sessionId),
+          directory: clean(target.directory || this.directory),
+          title: bounded(target.title || task.objective, 160)
+            || this.profile.defaultDelegationTitle
+            || `${this.label} 项目任务`,
+        })
+      }
+      if (coordinationRunId) this.coordinationRuns.set(coordinationRunId, run)
+      lease.release()
+      return await this.finishDelegatedWork({ run, session }, {
+        ownerId, coordinationRunId, signal, onEvent: publish, workObjective: task.objective,
+      })
+    } catch (error) {
+      executionError = error
+      throw error
     } finally {
+      const run = this.coordinationRuns.get(coordinationRunId)
+      if (run) {
+        run.closed = true
+        await this.stopUnfinishedDelegations(run)
+      }
       this.coordinationRuns.delete(coordinationRunId)
+      lease?.release()
+      execution.finish(executionError)
     }
   }
 
   async cancelWork(taskId, { ownerId } = {}) {
     const run = this.coordinationRuns.get(clean(taskId))
-    const record = run?.delegation
-    if (run && run.ownerId !== clean(ownerId)) {
+    const records = run?.delegations || []
+    const updates = this.workUpdates.get(clean(taskId))
+    if ((run && run.ownerId !== clean(ownerId)) || (updates && updates.ownerId !== clean(ownerId))) {
       throw new AgentError(`没有找到可取消的 ${this.label} 任务`, {
         protocol: this.protocol,
       })
     }
-    if (record) await this.cancelDelegation({ delegation_id: record.id })
+    // Stop the owning Work before child cancellation settles. Otherwise the
+    // aggregate waiter could mistake cancelled children for a partial failure
+    // and enqueue a new summary while cancel() is still waiting for them.
+    this.workControllers.get(clean(taskId))?.abort(new AgentError('用户已取消这项工作', {
+      status: 499, protocol: this.protocol,
+    }))
+    await Promise.all(records.map(record => this.cancelDelegation({ delegation_id: record.id })))
 
     // ACP cancellation interrupts execution but does not let a client rewrite
     // the backend-owned Session history. Record one terminal boundary only
@@ -1491,15 +1927,15 @@ export class AcpBackendAdapter {
     // projected into the next coordinator turn and acknowledged on success.
     if (run?.sessionId) {
       this.registry.appendReconciliation(
-        coordinatorKey(ownerId, this.protocol),
+        run.coordinatorKey || coordinatorKey(ownerId, this.protocol),
         {
           kind: 'coordination_request_terminated',
           request_id: run.coordinationRequestId || clean(taskId),
           outcome: 'cancelled',
-          ...(record
+          ...(run.objective ? { objective: run.objective.slice(0, 2_000) } : {}),
+          ...(records.length
             ? {
-                delegation_id: record.id,
-                target_session_id: record.sessionId,
+                targets: records.map(record => ({ delegation_id: record.id, target_session_id: record.sessionId })),
               }
             : {}),
           confirmed_at: new Date().toISOString(),
@@ -1508,11 +1944,11 @@ export class AcpBackendAdapter {
     }
     return {
       route: 'adapter',
-      layer: record ? 'delegated' : 'coordinator',
-      ...(record
+      layer: records.length ? 'delegated' : 'coordinator',
+      ...(records.length === 1
         ? {
-            delegationId: record.id,
-            sessionId: record.sessionId,
+            delegationId: records[0].id,
+            sessionId: records[0].sessionId,
           }
         : {}),
     }
@@ -1521,15 +1957,18 @@ export class AcpBackendAdapter {
   async cancel(taskId, options = {}) {
     const id = clean(taskId)
     const controller = this.workControllers.get(id)
+    const updates = this.workUpdates.get(id)
     if (!controller && !this.coordinationRuns.has(id)) {
       return { taskId: id, state: 'not_found' }
     }
-    await this.cancelWork(id, options)
-    controller?.abort(new AgentError('用户已取消这项工作', {
-      status: 499,
-      protocol: this.protocol,
-    }))
-    return { taskId: id, state: 'cancelled' }
+    return waitForCancellation((async () => {
+      await this.cancelWork(id, options)
+      // Keep the controller and Session lease until submit's finally has run.
+      // A cancelled receipt must not race a continuation of the same task.
+      const outcome = await updates?.settled.promise
+      if (outcome?.error?.contextUncertain) throw outcome.error
+      return { taskId: id, state: 'cancelled' }
+    })(), this.cancelTimeoutMs, this.protocol)
   }
 
   async respondAuthorization(
@@ -1561,30 +2000,29 @@ export class AcpBackendAdapter {
 
   async queryDelegatedWork(taskId, _question, { ownerId } = {}) {
     const run = this.coordinationRuns.get(clean(taskId))
-    const record = run?.delegation
-    if (!record || record.ownerId !== clean(ownerId)) {
+    if (!run?.delegations.length || run.ownerId !== clean(ownerId)) {
       throw new AgentError(`没有找到对应的 ${this.label} 项目任务`, {
         protocol: this.protocol,
       })
     }
-    const status = this.statusForDelegation({ delegation_id: record.id })
-    const latest = status.recent_updates?.at(-1)
+    const status = this.status(taskId, { ownerId })
+    const latest = status.activity?.at(-1)
     const latestDetail = bounded(
       latest?.detail || latest?.tool || latest?.kind,
       240,
     )
-    const answer = status.status === 'completed'
+    const answer = status.state === 'completed'
       ? `这项工作已经完成：${clean(status.result)}`
-      : status.status === 'failed'
+      : status.state === 'failed'
         ? `这项工作已经失败：${clean(status.error)}`
-        : status.status === 'cancelled'
+        : status.state === 'cancelled'
           ? '这项工作已经取消。'
           : latestDetail
             ? `这项工作仍在执行中，最近进展：${latestDetail}`
             : '这项工作仍在执行中，当前没有新的详细进展。'
     return {
       content: JSON.stringify({
-        task_id: clean(record.taskId) || clean(taskId),
+        task_id: clean(taskId),
         state: 'completed',
         mode: 'respond',
         result: answer,
@@ -1592,13 +2030,8 @@ export class AcpBackendAdapter {
       protocol: this.protocol,
       metadata: {
         statusSource: 'gateway',
-        recentUpdates: status.recent_updates || [],
-        delegation: {
-          id: record.id,
-          sessionId: record.sessionId,
-          title: record.title,
-          directory: record.directory,
-        },
+        recentUpdates: status.activity || [],
+        delegation: delegationSummary(run.delegations, run.sessionId),
       },
     }
   }
@@ -1614,21 +2047,41 @@ export class AcpBackendAdapter {
     })
   }
 
-  async close() {
+  close() {
+    this.closePromise ||= Promise.resolve().then(() => this.closeAfterCancellation())
+    return this.closePromise
+  }
+
+  async closeAfterCancellation() {
+    this.coordinatorQueue.close()
+    const executions = [...this.workUpdates.values()]
+    const targets = [...this.coordinationRuns.values()].flatMap(run => run.delegations || [])
     for (const controller of this.workControllers.values()) {
       controller.abort(new AgentError('后台 Agent 已关闭', {
         status: 503,
         protocol: this.protocol,
       }))
     }
-    this.workControllers.clear()
-    for (const run of this.coordinationRuns.values()) {
-      run.delegation?.controller.abort(
-        new Error(`${this.label} backend is shutting down`),
-      )
+    for (const target of targets) {
+      target.controller.abort(new Error(`${this.label} backend is shutting down`))
     }
     this.permissionBroker.cancelAll()
     this.inputBroker.cancelAll()
+    let cancellationError
+    try {
+      await waitForCancellation(Promise.all([
+        ...targets.map(target => this.cancelDelegation({ delegation_id: target.id })),
+        ...executions.map(async execution => {
+          const outcome = await execution.settled.promise
+          if (outcome?.error?.contextUncertain) throw outcome.error
+        }),
+      ]), this.cancelTimeoutMs, this.protocol)
+    } catch (error) {
+      cancellationError = error
+    }
+    // Closing the transport is also necessary for clients whose pending prompt
+    // settles only on disconnect. Do not wait forever or mistake that local
+    // cleanup for confirmation that an independently hosted native run stopped.
     await Promise.allSettled(
       [...this.coordinatorToolRegistrationPromises.values()],
     )
@@ -1643,6 +2096,11 @@ export class AcpBackendAdapter {
     ])
     await this.builtinMcpLifecycle.close()
     this.workEventListeners.clear()
+    if (cancellationError) {
+      this.runtimeState.failed(cancellationError)
+      throw cancellationError
+    }
+    this.uncertainUpdateSessions.clear()
     this.runtimeState.stopped()
   }
 }

@@ -31,8 +31,12 @@ test('localizes common main-process errors for the English settings UI', () => {
 test('translates desktop settings text while preserving product names', () => {
   const english = desktopTranslator('en')
   assert.equal(english('设置'), 'Settings')
+  assert.equal(english('麦克风快捷键'), 'Microphone shortcut')
   assert.equal(english('后台 Agent'), 'Backend Agent')
   assert.equal(english('面壁智能'), 'ModelBest')
+  assert.equal(english('火山引擎'), 'Volcengine')
+  assert.equal(english('供应商'), 'Provider')
+  assert.equal(english('由服务端配置'), 'Managed by the service')
   assert.equal(english('应用程序'), 'Application')
   assert.equal(english('应用'), 'Apply')
   assert.equal(english('Qwen Audio'), 'Qwen Audio')

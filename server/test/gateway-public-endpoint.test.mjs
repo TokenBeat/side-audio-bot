@@ -96,7 +96,8 @@ test('closing a pending start cancels its deadline and ignores late status repli
   assert.deepEqual(publisher.status(), { state: 'stopped', endpoint: null, error: null })
 })
 
-test('timeout preserves the original error and terminates an unresponsive Serve child', async () => {
+test('timeout preserves the original error and terminates an unresponsive Serve child', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const child = fakeChild()
   const signals = []
   child.kill = signal => {
@@ -110,7 +111,14 @@ test('timeout preserves the original error and terminates an unresponsive Serve 
   })
   const rejected = assert.rejects(publisher.start('http://127.0.0.1:3101'), { code: 'tailscale_serve_timeout' })
   child.stdout.write('https://voice.example.ts.net\n')
-  await Promise.all([rejected, delay(40)])
+  // Advance each deadline separately: CI load must not decide whether the
+  // shutdown grace timer has fired when we assert the signal sequence.
+  t.mock.timers.tick(10)
+  await rejected
+  assert.deepEqual(signals, ['SIGTERM'])
+  t.mock.timers.tick(9)
+  assert.deepEqual(signals, ['SIGTERM'])
+  t.mock.timers.tick(1)
   assert.deepEqual(signals, ['SIGTERM', 'SIGKILL'])
   assert.equal(publisher.status().error.code, 'tailscale_serve_timeout')
   await publisher.close()
@@ -224,9 +232,10 @@ test('selects a physical private IPv4 address ahead of virtual interfaces', () =
   }), '192.168.10.22')
 })
 
-test('publishes an insecure direct endpoint only in explicit LAN mode', async () => {
+test('publishes the verified TLS listener in explicit LAN mode', async () => {
   const endpoint = new GatewayPublicEndpointService({
     lan: true,
+    listenLan: async () => ({ fingerprint: 'a'.repeat(64) }),
     interfaces: {
       en0: [{ address: '192.168.10.22', family: 'IPv4', internal: false }],
     },
@@ -234,7 +243,7 @@ test('publishes an insecure direct endpoint only in explicit LAN mode', async ()
   assert.deepEqual(await endpoint.start('http://127.0.0.1:3101'), {
     mode: 'lan',
     state: 'ready',
-    endpoint: { url: 'http://192.168.10.22:3101', secure: false },
+    endpoint: { url: 'https://192.168.10.22:3101', secure: true, fingerprint: 'a'.repeat(64) },
     error: null,
   })
 })

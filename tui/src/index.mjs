@@ -44,7 +44,7 @@ import {
 import {
   inputPartsFromText,
 } from './input-parts.mjs'
-import { isExitCommand } from './terminal-commands.mjs'
+import { executePermissionCommand, isExitCommand, nativeTaskCompletionText, permissionCommandHint } from './terminal-commands.mjs'
 
 const ANSI = {
   bold: '\u001b[1m',
@@ -153,7 +153,9 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
   assertInteractiveTerminal()
   const { cookie, health } = await readTuiHealth(options.url, {
     accessToken: options.accessToken,
+    fetchImpl: options.gatewayTransport?.fetchImpl,
   })
+  const tlsOptions = await options.gatewayTransport?.getTlsOptions() || {}
 
   let headers = cookie ? { Cookie: cookie } : {}
   let inputSampleRate = health.realtimeInputSampleRate || 16000
@@ -218,7 +220,7 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
         event?.reason === 'turn_invalid'
         && pendingPermissionTasks.size > 0
       ) {
-        print(style('[没有听清授权回答，请再说一次]', 'yellow'))
+        print(style('[没有听清；也可使用 /approve 或 /reject 明确处理权限请求]', 'yellow'))
       }
     },
     onAssistantDelta: content => transcriptRenderer.stream(assistantPrefix, content),
@@ -517,16 +519,18 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
     }
     if (event.type === 'task.permission.requested') {
       if (event.task?.id) pendingPermissionTasks.add(event.task.id)
+      // A manual decision must be accessible even if Live has not spoken yet.
+      turnStatusDisplay.assistantFinished(event.task?.turnId)
       turnStatusDisplay.status(
         event,
-        `${style('[需要确认]', 'yellow')} ${permissionStatusText(event.task)}`,
+        `${style('[需要确认]', 'yellow')} ${permissionStatusText(event.task)}\n${permissionCommandHint(event.task)}`,
       )
-      if (muted) {
-        print(style(
-          '[正在等待授权，但麦克风已静音；输入 /mute 恢复后再回答]',
-          'yellow',
-        ))
-      }
+    }
+    const completion = nativeTaskCompletionText(event)
+    if (completion) {
+      // Native Live results need no local playback receipt to finish a Task.
+      turnStatusDisplay.assistantFinished(event.task.turnId)
+      print(style(completion, 'green'))
     }
     if (
       event.type === 'task.permission.resolved'
@@ -566,6 +570,8 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
     const nextClient = new GatewayClient({
       url: websocketUrl(options.url, options.sessionId),
       createSocket: (url, socketOptions = {}) => new WebSocket(url, {
+        ...tlsOptions,
+        ...(tlsOptions.ca ? { agent: false } : {}),
         headers: { ...headers, ...socketOptions.headers },
       }),
       accessToken: options.accessToken,
@@ -656,6 +662,7 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
       try {
         const refreshed = await readTuiHealth(options.url, {
           accessToken: options.accessToken,
+          fetchImpl: options.gatewayTransport?.fetchImpl,
         })
         const nextRate = Number(
           refreshed.health.realtimeInputSampleRate,
@@ -698,6 +705,9 @@ export async function runTui(options = parseArguments(process.argv.slice(2))) {
       })
     } else if (['/help', '/h'].includes(command)) {
       print(helpText(audioMode))
+    } else if (['/approve', '/reject'].includes(command)) {
+      const result = await executePermissionCommand(text, socket)
+      print(style(`[权限已处理] ${result.permissionId} · ${result.decision === 'task' ? '允许当前任务' : '已拒绝'}`, 'green'))
     } else if (command.startsWith('/')) {
       throw new Error(`未知命令：${command}；输入 /help 查看帮助`)
     } else {

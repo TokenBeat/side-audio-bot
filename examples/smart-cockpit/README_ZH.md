@@ -98,6 +98,12 @@ https://github.com/user-attachments/assets/29375a62-d5d0-46e8-a963-e00118688002
 
 ## 核心特点
 
+Web Demo 新增底栏「四音区」模拟页：中央 Realtime 固定绑定主驾唤醒音区，
+主驾音频沿用原有 Smart Turn；其他三个音区用文字模拟识别结果，既可独立开轮，
+也可加入主驾发言。重叠时收齐各区话语并终止旧回复，再提交中央统一决策。
+页面切换保持模型连接和唤醒区绑定。
+详见[多音区架构、配置与验收](docs/multi-zone.md)。
+
 - **实时语音对话：**支持连续交流、自然打断、多轮上下文、音色和人设切换。
 - **标准工具调用：**车控、导航、音乐、天气、闪购和自定义技能统一定义为 MCP 工具。
 - **前后台分工：**低延迟操作以及自定义技能创建、加载由前台 Realtime 处理；闪购和多来源新闻研究交给后台 Agent。
@@ -162,10 +168,14 @@ MCP 工具，还包含 Gateway 内置工具和按能力动态启用的工具。
 
 | Function 工具来源 | 数量 | 工具 |
 |---|---:|---|
-| Gateway 内置默认工具 | 7 | `spawn_thinking`、`schedule_reminder`、`cancel_agent_task`、`get_agent_task_status`、`get_current_time`、`memory`、`notes` |
-| Gateway 内置条件工具 | 最多 +7 | `knowledge`、`recall`、`respond_permission`、`respond_agent_input`、`web_search`、`fetch_url`、`enter_sleep`；仅在对应知识库、会话摘要、检索、待确认权限、待补充输入或客户端休眠动作可用时暴露 |
+| Gateway 内置默认工具 | 8 | `spawn_thinking`、`update_agent_task`、`schedule_reminder`、`cancel_agent_task`、`get_agent_task_status`、`get_current_time`、`memory`、`notes` |
+| Gateway 内置条件工具 | 最多 +6 | `knowledge`、`recall`、`respond_permission`、`web_search`、`fetch_url`、`enter_sleep`；仅在对应知识库、会话摘要、检索、待确认权限或客户端休眠动作可用时暴露 |
 | 座舱前台 MCP 工具 | 37 | `vehicle`、`navigation`、`music`、`weather` 及 3 个 `custom-skills` 工具，模型中以 `mcp__cockpit__*` 名称出现 |
-| **默认 Realtime 基础合计** | **44** | 7 个 Gateway 内置工具 + 37 个座舱前台 MCP 工具，不含按能力加入的条件工具 |
+| **默认 Realtime 基础合计** | **45** | 8 个 Gateway 内置工具 + 37 个座舱前台 MCP 工具，不含按能力加入的条件工具 |
+
+`update_agent_task` 把用户对后台追问的回答交回同一任务；没有待回答问题时，
+调整已有工作需要后台支持 steering。
+Gateway 默认一次执行一项用户任务，后续后台工作排队；前台仍可继续对话。
 
 默认情况下，`vehicle`、`navigation`、`music`、`weather` 和 `custom-skills` 走前台
 Realtime 路径，Service 只有 `flashbuy` 暴露给后台。前台加载工作流后直接执行前台步骤，

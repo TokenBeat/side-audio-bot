@@ -38,22 +38,27 @@ Gateway 访问认证与 GCP 明确分层。访问凭据在 `session.hello` 之�
 访问令牌不会进入 GCP 信封、模型上下文、Task 事件或日志。
 
 - 本机回环访问继续保持零配置，Gateway 默认仍只监听 `127.0.0.1`。
-- 显式 `--lan` 模式监听 `0.0.0.0`，但仅发布自动选择的物理网卡 IPv4 `ws://` Endpoint；
-  该模式只面向可信局域网，不支持直接暴露到公网。
+- 显式 `--lan` 模式在选定的局域网 IPv4 地址提供 HTTPS/WSS，本机 HTTP 管理入口监听回环地址。
 - 远程 HTTP 与 WebSocket 必须使用配置的访问密钥，或网关主机签发的可撤销设备令牌。
 - 原生 Client 在 WebSocket 握手使用 `Authorization: Bearer <token>`；浏览器通过 WebSocket 子协议携带同一 Token。
 - 远程浏览器来源必须显式写入 `QWEN_AUDIO_AGENT_ALLOWED_ORIGINS`。远程部署应使用可信 VPN 或 HTTPS/WSS 反向代理，不支持直接暴露到公网。
 - 一个配置密钥映射一个用户；可选的 `QWEN_AUDIO_AGENT_ACCESS_KEYS` JSON 数组可把不同密钥映射到不同用户，而无需修改 GCP。
 
-本机操作者可对运行中的 Gateway 执行 `qwenaudio gateway pair`，直接生成一个包含准确
+本机操作者可对运行中的 Gateway 执行 `qwenaudio gateway pair`。局域网模式生成有时效的一次性配对码，
+手机 App 通过 HTTPS 兑换设备令牌，在配对与后续连接时验证扫码获得的证书指纹。Tailnet 和自有 HTTPS 入口生成一个包含准确
 Gateway 地址与可撤销设备令牌、并可直接打开 WebUI 的短浏览器兼容连接码。
-设备令牌只以 SHA-256 摘要持久化，明文凭据只显示一次；原生远程 Client 不需要再通过
-HTTPS 换取 Token。浏览器扫码页仅把 fragment 中的 Token 换成 HttpOnly Cookie。本机管理
+设备令牌只以 SHA-256 摘要持久化，明文凭据只显示一次。使用直连码的原生 Client 无需再通过
+HTTPS 换取令牌。浏览器扫码页仅把 fragment 中的 Token 换成 HttpOnly Cookie。本机管理
 接口可列出和撤销设备。
-旧版一次性配对接口仍作为兼容路径保留。
 
 端点发布、设备连接码签发与设备管理等 Host 管理请求不属于交互式 GCP Session。
 它们独立完成认证，也不会取得或替换活动 Client 租约。
+
+Task 结果自动播报限定在当前 owner 和 session 内。同一 session 重连可恢复其待播报
+通知；新 session 不会自动播报旧 session 的结果。可信宿主代码只有在确认接收人一致后，
+才应显式开启跨 session 通知领取。个人身份模式共享一个 owner，假设只有一位可信用户；
+session ID 不是身份认证边界。共享设备或电话接入应为独立用户配置不同的已认证 owner，
+并避免在不同来电用户之间复用同一个会话 session。
 
 ## 3. 连接与能力协商
 
@@ -363,6 +368,7 @@ WebUI 在实际开始采集、停止、失败时上报视觉状态，不逐帧�
 | 命令 | 方向 | 语义 |
 |---|---|---|
 | `task.create` | C→G | 显式创建异步 Task，不伪装成对话中的用户输入 |
+| `task.update` | C→G | 用 `task_id` 和 `message.parts` 调整指定 Task；返回 `task.update.result`，包含 `status: accepted/duplicate` 与 Task 快照 |
 | `task.get` / `task.list` | C→G | 查询一个 Task，或读取有界、可筛选的 Task 快照 |
 | `task.cancel` | C→G | 请求取消一个 Task；最终状态由后续生命周期事件报告 |
 | `permission.respond` | C→G | 处理当前等待中的授权请求 |
@@ -408,6 +414,17 @@ Realtime Session。Provider 不支持会话音色时返回关联错误
 这是 Client 的运行时控制面。等价的内部 REST/SSE 路由作为迁移别名保留，直到所有第一方 Client 都改用 WebSocket 命令和回放路径。REST 仍适合启动发现、健康检查、静态配置，以及不属于活动 Client Session 的 Host 管理操作。
 
 `task.create` 是显式集成命令，不是常规语音聊天路径。对话请求仍由前台 Agent 通过工具创建 Task，以保留它的路由判断和自然承接行为。
+
+`task.update` 同样要求 `tasks.commands` 能力。`event_id` 在保留的 Task 记录内用于受理去重；
+受理不表示投递或执行完成。Task 可选的 `updates` 包含 `instruction`、`createdAt`、
+`status`（`queued`、`pending`、`delivered`、`failed`）及可选 `error`。
+已结束的 Task 续接时保持 ID、递增 `revision`；后台续接标识只保存在运行时，不进入客户端快照。
+
+前台模型通过 `update_agent_task` 工具转达自然语言答复后，后台输入事件可返回
+`input.status: 'answered'`，不代表批准或完成。
+独立的 `task.input.respond` UI 命令仍要求显式 `action`（`accept`、`decline` 或 `cancel`），
+分别解析为 `accepted`、`declined`、`cancelled`。
+线协议中的 `task.update` 仍是工作调整接口，不是待补充输入的回复接口。
 
 ### 5.5 Gateway 状态与 Presentation
 
@@ -460,6 +477,10 @@ Task SSE 路由只写传输层注释心跳。这些注释不会进入 Task 回�
 | `task.input.respond` | C→G | 回答后台当前追问 |
 
 `response.done` 只表示生成完成，不表示用户已经听到。确实需要可听送达确认的工作流使用播放回执。
+
+Client 完成显式能力协商且未声明 `playback.receipts` 时，Gateway 提供仅按生成状态推进的降级：展示助手生成字幕、保留普通会话记录，不再等待播放回执。生成完成释放生成侧调度，但绝不补造 `playback.ended` 或确认可听送达。自动后台结果通知不领取，保持 pending；Client 仍可展示任务卡片、主动查询结果、响应权限请求及取消任务。依赖自动语音送达确认的工作流应使用支持播放回执的 Client。
+
+通知限制针对音频 Client；显式声明仅文本的 Client 仍按既有文本投递规则确认。该降级仅适用于显式能力协商，传统 Client 的行为不变，不增加公开字段或事件。使用时需要包含这项降级的 Gateway 版本；旧实现可能仍在字幕或调度路径等待回执。
 
 ### 5.7 本地静音与外部采集占用
 

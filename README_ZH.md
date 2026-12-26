@@ -21,6 +21,12 @@
 
 ## News
 
+- **2026-12-26 · [v2.3.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.3.0)**
+  🖥️ macOS 桌面端新增 [Skydive](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.zh.md)，用语音操作电脑、标注屏幕，执行中也能随时改口。🎙️ 语音前台新增 Gemini 4 Live 和豆包 Seed Realtime 1.0（仅音频）。
+- **2026-12-06 · [v2.2.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.2.0)**
+  🎙️ 接入 GPT Live 与 Qwen Audio 3.1 Live，原生任务委派复用后台 Agent；🚘 座舱示例新增四音区交互模拟；🎵 新增[音乐助手示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/music-assistant/README_ZH.md)。
+- **2026-11-10 · [v2.1.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.1.0)**
+  🎙️ 接入 Qwen Audio 3.1 Realtime，统一前台配置；🧩 支持执行中调整任务、完成后继续加工；🎭 新增可运行的[双连接数字人示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/digital-human/README_ZH.md)，支持替换渲染服务；📷 WebUI 新增拍照输入。
 - **2026-09-23 · [v2.0.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.0.0)**
   🏗️ 重构编排运行时，统一客户端协议与 ACP / A2A 后台接入；🎙️ 扩展[语音与视频模型](#语音前台)；🧠 完善前台工具、记忆与资料库；💬 新增桌面对话面板与手机远程连接；🧩 新增[客服、座舱、数字人等示例](#示例与场景扩展)；📄 发布[技术报告](https://arxiv.org/pdf/2609.25195)。
 - **2026-08-20 · [v1.11.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.11.0)**
@@ -95,15 +101,20 @@
 
 | 语音前台 | 部署方式 | 接入准备 | 特点 |
 | --- | --- | --- | --- |
-| [Qwen Audio 3.0 Realtime](docs/voice-frontends/qwen-audio-realtime.zh.md) | 云端 | 百炼 API Key | 双工语音、工具调用 |
-| [GPT-Live / OpenAI Realtime](docs/voice-frontends/gpt-live.zh.md) | 云端 | OpenAI API Key | — |
+| [Qwen Audio 3.0/3.1 Realtime](docs/voice-frontends/qwen-audio-realtime.zh.md) | 云端 | 百炼 API Key | 双工语音、工具调用 |
+| [Qwen Audio 3.1 Live](docs/voice-frontends/qwen-audio-live.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 全双工语音、Client 模式原生任务委派 |
+| [GPT Realtime](docs/voice-frontends/openai-realtime.zh.md) / [GPT Live](docs/voice-frontends/gpt-live-1.zh.md) | 云端 | OpenAI API Key | Realtime 直接调用工具；Live 全双工语音、委托调用工具 |
 | [Google Gemini Live](docs/voice-frontends/google-live.zh.md) | 云端 | Google API Key | 实时视频输入 |
 | [Qwen3.5-Omni Realtime](docs/voice-frontends/qwen-omni-realtime.zh.md) | 云端 | 百炼 API Key | 实时视频输入 |
 | [Qwen3.8 Omni Flash Realtime](docs/voice-frontends/qwen-omni-realtime.zh.md) | 云端 | 百炼 API Key + 业务空间专属地址 | 实时视频输入 |
-| [豆包 Seeduplex 3.0 Realtime](docs/configuration/frontend.zh.md#选择服务) | 云端 | 火山引擎语音 API Key | — |
-| [StepAudio 3 Realtime](docs/voice-frontends/stepfun.zh.md) | 云端 | StepFun API Key | — |
-| [Hugging Face Speech-to-Speech](docs/voice-frontends/speech-to-speech.zh.md) | 本地 | 启动服务并填写地址 | 可配置 STT / LLM / TTS |
+| [Seeduplex 3.0 Realtime](docs/configuration/frontend.zh.md#火山引擎) | 云端 | 火山引擎语音 API Key | 全双工语音、工具调用 |
+| [Seed Realtime 1.0](docs/configuration/frontend.zh.md#火山引擎) | 云端 | 火山引擎语音 API Key | 当前仅接入音频，支持工具调用 |
+| [StepAudio 3 Realtime](docs/voice-frontends/stepfun.zh.md) | 云端 | StepFun API Key | 全双工语音、工具调用 |
+| [Speech-to-Speech](docs/voice-frontends/speech-to-speech.zh.md) | 自行部署 | 启动服务并填写地址 | 由服务端配置 STT / LLM / TTS |
 | [MiniCPM-o 4.5](docs/voice-frontends/minicpm-o.zh.md) | 本地或云端 | 提供兼容服务地址 | 实时视频输入、不支持工具调用 |
+
+前台连接统一使用供应商、模型、API Key、服务地址和音色配置；模型支持列表与协议参数
+由框架维护。详见[语音前台配置](docs/configuration/frontend.zh.md)。
 
 需要接入其他语音服务时，可实现 [Realtime Provider 接口](docs/voice-frontends/custom-provider.zh.md)，
 无需修改 Gateway 的核心语音会话与后台任务逻辑。
@@ -113,6 +124,8 @@
 | 后台 Agent | 接入方式 | 接入准备 | 推荐指数 |
 | --- | --- | --- | --- |
 | 无 | N/A | 仅前台模式，无需后台配置 | ★★★★★ |
+| 裸 LLM | 内置 Chat Completions | OpenAI-compatible API Key、URL 与模型 | 实验性 |
+| [Skydive](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.zh.md) | macOS 桌面端内置 | Qwen Audio Realtime + 视觉模型 API Key | — |
 | Qwen Code | 原生 ACP | 支持一键安装，需用户配置 | ★★★★★ |
 | OpenCode | 原生 ACP | 支持一键安装和百炼配置 | ★★★★★ |
 | OpenClaw | 内置 ACP 桥接 | 支持一键安装和百炼配置 | ★★★★★ |
@@ -131,6 +144,16 @@
 推荐集成，四星表示正在开发或尚未完成同等范围验证。
 详细配置和能力边界见[后台 Agent 文档](docs/backends/overview.zh.md)与
 [配置说明](docs/configuration.zh.md)。
+
+### 用语音操作 Mac
+
+在 macOS 桌面端使用内置 Gateway，将语音前台设为 **Qwen Audio Realtime**，在「设置 → 后台 Agent」选择 **Skydive**，配置视觉模型，并为应用开启麦克风、屏幕录制和辅助功能权限。
+
+试着说「打开浏览器，搜索南京大学」，也可以中途改口「换成东南大学」。看到搜索结果后，说「帮我框出官网链接」。标注不会修改网页。
+
+执行时按 `⌘⇧Esc` 可紧急停止并退出 Skydive。
+
+> Skydive 默认关闭。启用后，主屏截图和近期转写会发送到你配置的视觉服务，闲聊时也可能触发。请先移开敏感内容。
 
 ## 安装
 
@@ -152,9 +175,9 @@ qwenaudio config
 ```
 
 ```dotenv
-DASHSCOPE_API_KEY=your-key
-# 语音前台模型：可选，默认 Qwen Audio 3.0 Realtime Plus
-QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.0-realtime-plus
+QWEN_AUDIO_REALTIME_API_KEY=your-key
+# 语音前台模型：可选，默认 Qwen Audio 3.1 Realtime Plus
+QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.1-realtime-plus
 # 后台Agent：可选，不设置或设置为 none 时，启动仅前台模式
 AGENT_PROTOCOL=openclaw
 # 后台模型：可为空；显式设置通过 ACP 标准覆盖，留空沿用 Agent 配置
@@ -167,6 +190,8 @@ QWEN_AUDIO_AGENT_BACKEND_MODEL=qwen3.7-max
 查看剩余额度。额度和计费规则以百炼官方页面为准。
 
 > 以上使用默认的 DashScope 语音前台。其他云端或自部署方案见[语音前台](#语音前台)。
+
+后台凭据沿用 Agent 自身配置；托管百炼配置见[后台配置](docs/configuration/backend.zh.md)。
 
 使用支持视觉的 Realtime 前台时，WebUI 可由用户显式开启相机，将有界画面帧与实时
 音频一同发送。详见[语音前台配置](docs/configuration/frontend.zh.md)。
@@ -226,7 +251,7 @@ npm run desktop:build:linux      # Linux（AppImage + deb，无需签名）
 
 | 微信交流群 | 个人微信 | 个人微信 |
 | :---: | :---: | :---: |
-| <img src="docs/wechat-group-qr.png" width="240" alt="微信交流群二维码"> | <img src="docs/wechat-contact-qr.png" width="240" alt="李旭个人微信二维码"> | <img src="docs/wechat-pigeon-dan-qr.png" width="240" alt="Pigeon.Dan 个人微信二维码"> |
+| <img src="docs/wechat-group-qr.png" height="345" alt="微信交流群二维码"> | <img src="docs/wechat-contact-qr.png" height="345" alt="李旭个人微信二维码"> | <img src="docs/wechat-pigeon-dan-qr.png" height="345" alt="Pigeon.Dan 个人微信二维码"> |
 
 ## 参与贡献与安全
 

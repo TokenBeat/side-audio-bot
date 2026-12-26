@@ -27,6 +27,17 @@ test('correlates repeated provider events with one voice turn', () => {
   })
 })
 
+test('delayed work resolves only its known input without falling back to a newer turn', () => {
+  const turns = state()
+  const first = turns.beginVoice('old').context
+  turns.endSpeech()
+  turns.completeInput('old')
+  turns.beginVoice('new')
+  assert.deepEqual(turns.resolveInput('old', { fallbackToCurrent: false }), first)
+  assert.equal(turns.resolveInput('unknown', { fallbackToCurrent: false }), null)
+  assert.deepEqual(turns.resolveInput('unknown'), turns.current())
+})
+
 test('starts a new turn when a provider reuses a completed input item id', () => {
   const turns = state()
 
@@ -99,6 +110,29 @@ test('manual ownership ends only when its correlated response starts or fails', 
   assert.equal(turns.failManualInput(failed), true)
 })
 
+test('remembers the user turns committed since the last boundary', () => {
+  const turns = state()
+  const first = turns.beginManual('turn-one').context
+  const second = turns.beginManual('turn-two').context
+  const gateway = { turnId: 'gateway-result', turnGeneration: second.turnGeneration }
+  const since = context => turns.isUserTurnSinceBoundary(context)
+  assert.deepEqual([first, second, gateway].map(since), [true, true, false])
+  turns.advanceBoundary()
+  assert.deepEqual([first, second].map(since), [false, false])
+})
+
+test('only a turn that began after the Gateway first asked a request answers it', () => {
+  const turns = state()
+  const before = turns.beginManual('typed-before').context.turnId
+  assert.equal(turns.beganAfterRequest(before, 'auth-1'), false, 'not asked yet')
+  turns.noteRequest('auth-1')
+  const after = turns.beginManual('typed-after').context.turnId
+  // Asked again, e.g. after a reconnect: the first ask still counts.
+  turns.noteRequest('auth-1')
+  const later = turns.beginManual('typed-later').context.turnId
+  assert.deepEqual([before, after, later].map(turnId => turns.beganAfterRequest(turnId, 'auth-1')), [false, true, true])
+})
+
 test('interrupt and close advance the stale-event boundary', () => {
   const turns = state()
   const active = turns.beginVoice('item-1').context
@@ -109,4 +143,36 @@ test('interrupt and close advance the stale-event boundary', () => {
   turns.close()
   assert.equal(turns.isInputInvalid('item-1'), false)
   assert.equal(turns.committedTurnGeneration, 3)
+})
+
+test('a boundary releases manual ownership so later speech is accepted', () => {
+  const turns = state()
+  turns.beginManual('text-1')
+  assert.equal(turns.beginVoice('blocked').accepted, false)
+
+  turns.advanceBoundary()
+  assert.equal(turns.manualInputGeneration, null)
+  assert.equal(turns.beginVoice('after-stop').accepted, true)
+})
+
+test('a late settlement of a stopped typed turn does not release a newer typed turn', () => {
+  const turns = state()
+  const first = turns.beginManual('text-1').context
+  turns.advanceBoundary()
+  const second = turns.beginManual('text-2').context
+
+  assert.equal(turns.failManualInput(first), false)
+  assert.equal(turns.finishManualResponse(first), false)
+  assert.equal(turns.manualInputGeneration, second.turnGeneration)
+  assert.equal(turns.beginVoice('during-text-2').accepted, false)
+
+  assert.equal(turns.finishManualResponse(second), true)
+  assert.equal(turns.beginVoice('after-text-2').accepted, true)
+})
+
+test('close releases manual ownership together with the boundary', () => {
+  const turns = state()
+  turns.beginManual('text-1')
+  turns.close()
+  assert.equal(turns.manualInputGeneration, null)
 })

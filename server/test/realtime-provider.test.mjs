@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { ClientToolSource } from '../src/frontend/tools/client-tool-source.mjs'
 import { desktopClientTools } from '../../web/src/desktop/client-tools.js'
-import test from 'node:test'
+import test, { beforeEach } from 'node:test'
 import { WebSocketServer } from 'ws'
 import { config } from '../src/core/config.mjs'
 import {
@@ -14,8 +14,14 @@ import {
   TOOLS,
 } from '../src/voice/realtime-provider.mjs'
 import { validateRealtimeProvider } from '../src/voice/providers/registry.mjs'
+import { permissionResponseGate } from '../src/voice/realtime-session-runtime.mjs'
 import { buildFrontendToolContext } from '../src/frontend/tools/frontend-tool-context.mjs'
+import { inputRequestResponseInstructions, permissionResponseInstructions } from '../src/frontend/frontend-tools.mjs'
 import {
+  DASHSCOPE_AUDIO_30_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_LIVE_MODEL,
   DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_FLASH_REALTIME_MODEL,
@@ -25,12 +31,21 @@ import {
 
 const FRONTEND_TOOL_NAMES = [
   'spawn_thinking',
+  'update_agent_task',
   'schedule_reminder',
   'cancel_agent_task',
   'get_agent_task_status',
   'get_current_time',
   'notes',
 ]
+
+beforeEach(() => {
+  Object.assign(config, {
+    audioProvider: 'dashscope',
+    realtimeModel: DEFAULT_DASHSCOPE_REALTIME_MODEL,
+    realtimeVoice: '',
+  })
+})
 
 test('both realtime schemas omit unavailable tools and keep frontend-only reminders', () => {
   const agentContext = { frontend: buildFrontendToolContext({
@@ -43,6 +58,8 @@ test('both realtime schemas omit unavailable tools and keep frontend-only remind
     const definitions = session.tools.map(tool => tool.function || tool)
     const names = definitions.map(tool => tool.name)
     assert.equal(names.includes('spawn_thinking'), false)
+    assert.equal(names.includes('update_agent_task'), false)
+    assert.equal(names.includes('respond_agent_input'), false)
     assert.equal(names.includes('notes'), false)
     for (const name of ['web_search', 'fetch_url', 'get_agent_task_status', 'cancel_agent_task']) {
       assert.equal(names.includes(name), true, name)
@@ -51,6 +68,27 @@ test('both realtime schemas omit unavailable tools and keep frontend-only remind
       definitions.find(tool => tool.name === 'schedule_reminder').parameters.properties.type.enum,
       ['reminder'],
     )
+  }
+})
+
+test('both realtime schemas expose unified pending replies even without a configured backend', () => {
+  const agentContext = { frontend: buildFrontendToolContext({
+    backendAvailability: { snapshot: () => ({ configured: false }) },
+    inputPending: true,
+  }) }
+  for (const provider of [REALTIME_PROVIDERS.qwen, REALTIME_PROVIDERS.s2s]) {
+    const session = provider.buildSession({ configured: false, agentContext })
+    const definitions = session.tools.map(tool => tool.function || tool)
+    const names = definitions.map(tool => tool.name)
+    assert.equal(names.includes('spawn_thinking'), false)
+    assert.equal(names.includes('respond_agent_input'), false)
+    const update = definitions.find(tool => tool.name === 'update_agent_task')
+    assert.ok(update)
+    assert.deepEqual(update.parameters.required, ['task_id', 'instruction'])
+    assert.equal(Object.hasOwn(update.parameters.properties, 'decision'), false)
+    assert.equal(Object.hasOwn(update.parameters.properties, 'action'), false)
+    assert.equal(update.parameters.properties.input_request_id.type, 'string')
+    assert.equal(update.parameters.properties.values.type, 'object')
   }
 })
 
@@ -68,18 +106,86 @@ test('keeps spawn_thinking as the stable asynchronous work protocol', () => {
   assert.deepEqual(spawn.function.parameters.required, ['objective'])
   assert.equal(spawn.function.parameters.properties.input_refs.type, 'array')
   assert.equal(spawn.function.parameters.properties.input_refs.maxItems, 8)
-  assert.match(
-    spawn.function.parameters.properties.objective.description,
-    /忠实、完整且自包含地转达用户要做什么及其明确约束/,
-  )
   assert.ok(spawn.function.description.trim())
-  assert.match(spawn.function.description, /用户补充信息、作出选择或确认后继续/)
   const instructions = buildFrontendInstructions()
   assert.match(instructions, /不要重复提交已经覆盖的目标/)
   assert.match(instructions, /把回答交回请求中的同一项工作/)
-  assert.match(instructions, /不支持结构化输入请求的旧后台.*既有工作的续办/s)
+  assert.match(instructions, /update_agent_task/)
+  assert.doesNotMatch(instructions, /respond_agent_input/)
   assert.match(instructions, /不要预测、模拟或代替后台提出权限请求/)
-  assert.match(instructions, /duplicate.*同一目标此前已提交/)
+})
+
+test('both realtime schemas share one faithful handoff rule and preserve request fields', () => {
+  const handoffRules = [
+    /忠实保留用户目标与明确约束，包括否定要求/,
+    /只消解有依据的指代/,
+    /不扩写需求或指定实现方案/,
+    /可由工具查明的信息交给工具获取/,
+    /未指定的实现细节交由后台判断/,
+    /缺少必须由用户决定的关键信息时才询问/,
+  ]
+
+  for (const provider of [REALTIME_PROVIDERS.qwen, REALTIME_PROVIDERS.s2s]) {
+    const session = provider.buildSession({ configured: false })
+    const routing = session.instructions.match(/# Routing\r?\n([\s\S]*?)(?=\r?\n# |$)/)?.[1]
+    assert.ok(routing)
+    for (const rule of handoffRules) assert.match(routing, rule)
+    assert.equal(session.instructions.match(/转交工作时，/g)?.length, 1)
+
+    const definitions = session.tools.map(tool => tool.function || tool)
+    const spawn = definitions.find(tool => tool.name === 'spawn_thinking').parameters
+    const update = definitions.find(tool => tool.name === 'update_agent_task').parameters
+    assert.deepEqual(spawn.properties.objective, {
+      type: 'string',
+      description: '用户本次请求，必要时结合上下文补全指代；不添加用户未提出的要求。',
+    })
+    assert.deepEqual(update.properties.instruction, {
+      type: 'string',
+      description: '用户本次补充、修改的要求或对追问的回答。',
+    })
+    assert.deepEqual(Object.keys(spawn.properties), ['objective', 'input_refs'])
+    assert.deepEqual(Object.keys(update.properties), [
+      'task_id', 'instruction', 'input_request_id', 'values', 'input_refs',
+    ])
+    assert.deepEqual(spawn.required, ['objective'])
+    assert.deepEqual(update.required, ['task_id', 'instruction'])
+    assert.equal(spawn.additionalProperties, false)
+    assert.equal(update.additionalProperties, false)
+    assert.deepEqual(update.properties.input_refs, spawn.properties.input_refs)
+    assert.doesNotMatch(
+      `${session.instructions}\n${JSON.stringify(definitions)}`,
+      /完整且自包含|后台不会收到前台的完整对话/,
+    )
+  }
+})
+
+for (const lineEnding of ['\n', '\r\n']) {
+  test(`core routing distinguishes discussion from execution and keeps receipt guidance generic (${JSON.stringify(lineEnding)})`, () => {
+    const instructions = buildFrontendInstructions().replace(/\r?\n/g, lineEnding)
+    const routing = instructions.match(/# Routing\r?\n([\s\S]*?)(?=\r?\n# |$)/)?.[1]
+    assert.ok(routing)
+    assert.match(routing, /仅当直接回答就能满足用户请求时，才直接回答/)
+    assert.match(routing, /执行/)
+    assert.match(routing, /专用工具/)
+    assert.match(routing, /其余请求必须调用后台工具尝试[^。]*即使不确定后台是否支持/)
+    assert.match(routing, /新增|新工作|新目标/)
+    assert.match(routing, /已有|原目标|原工作/)
+    assert.match(routing, /(?:已完成|工作完成后).*续接/)
+    assert.match(routing, /update_agent_task/)
+    assert.match(instructions, /调用 `spawn_thinking` 或 `update_agent_task` 前不要口头回应/)
+    assert.match(instructions, /实际限制.*如实说明/)
+    assert.match(instructions, /根据工具结果如实回应.*不把请求受理或执行进展说成已经完成/)
+    assert.doesNotMatch(instructions, /`accepted`|`duplicate`|不再调用任何工具/)
+  })
+}
+
+test('pending business previews request a neutral reply through the unified update tool', () => {
+  assert.match(inputRequestResponseInstructions, /update_agent_task/)
+  assert.match(inputRequestResponseInstructions, /instruction/)
+  assert.match(inputRequestResponseInstructions, /input_request_id/)
+  assert.doesNotMatch(inputRequestResponseInstructions, /\bdecision\b|\baccept\b|\bdecline\b|respond_agent_input/)
+  assert.match(inputRequestResponseInstructions, /不要附加示例回答/)
+  assert.match(inputRequestResponseInstructions, /不能生成“我同意”/)
 })
 
 function createQwenFrontend(options = {}) {
@@ -137,6 +243,31 @@ test('preserves provider error codes in the user-facing realtime error', () => {
       message: 'The free tier of the model has been exhausted.',
     },
   }), 'AllocationQuota.FreeTierOnly: insufficient_quota: The free tier of the model has been exhausted.')
+})
+
+test('extracts failed response status details without requiring a top-level error event', () => {
+  assert.equal(realtimeEventErrorMessage({
+    type: 'response.done',
+    response: {
+      status: 'failed',
+      status_details: {
+        type: 'failed',
+        error: { code: 'ServerError', type: 'server_error', message: 'Generation failed.' },
+      },
+    },
+  }), 'ServerError: server_error: Generation failed.')
+  assert.equal(realtimeEventErrorMessage({
+    type: 'response.done',
+    response: { status: 'failed', status_details: { reason: 'provider unavailable' } },
+  }), 'provider unavailable')
+  assert.equal(realtimeEventErrorMessage({
+    type: 'response.done',
+    response: { status: 'failed', status_details: null },
+  }), '实时语音服务生成回复失败')
+  assert.equal(realtimeEventErrorMessage({
+    type: 'response.done',
+    response: { status: 'cancelled', status_details: { reason: 'turn_detected' } },
+  }, 'fallback'), 'fallback')
 })
 
 test('classifies non-recoverable DashScope account errors as fatal', () => {
@@ -222,11 +353,13 @@ test('only reports a queued announcement as completed after response.done', asyn
   assert.equal(waitingAfterCreated, true)
 })
 
-test('keeps a long response alive while output activity continues', async () => {
+test('keeps a long response alive while output activity continues', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const frontend = createQwenFrontend({
     responseStartTimeoutMs: 100,
     responseInactivityTimeoutMs: 80,
   })
+  t.after(() => frontend.close())
   frontend.ready = true
   const sent = []
   frontend.send = event => sent.push(event)
@@ -237,19 +370,19 @@ test('keeps a long response alive while output activity continues', async () => 
     type: 'response.created',
     response: { id: 'response-long' },
   })
-  await new Promise(resolve => setTimeout(resolve, 50))
+  t.mock.timers.tick(50)
   frontend.handleLifecycle({
     type: 'response.audio.delta',
     response_id: 'response-long',
     delta: 'audio-one',
   })
-  await new Promise(resolve => setTimeout(resolve, 50))
+  t.mock.timers.tick(50)
   frontend.handleLifecycle({
     type: 'response.audio_transcript.delta',
     response_id: 'response-long',
     delta: '仍在输出',
   })
-  await new Promise(resolve => setTimeout(resolve, 50))
+  t.mock.timers.tick(50)
   frontend.handleLifecycle({
     type: 'response.done',
     response: { id: 'response-long', status: 'completed' },
@@ -397,7 +530,7 @@ test('fails closed instead of ambiguously correlating two pending starts', async
   assert.match(errors[0].message, /响应关联冲突/)
 })
 
-test('configures Qwen Audio Realtime with Smart Turn only', () => {
+test('configures default Audio 3.1 with Smart Turn v2 and no acoustic VAD tuning', () => {
   const session = REALTIME_PROVIDERS.qwen.buildSession({ configured: false })
   const permissionSession = REALTIME_PROVIDERS.qwen.buildSession({
     configured: false,
@@ -409,7 +542,7 @@ test('configures Qwen Audio Realtime with Smart Turn only', () => {
     tool.function.name === 'respond_permission'
   ))
 
-  assert.deepEqual(session.turn_detection, { type: 'smart_turn' })
+  assert.deepEqual(session.turn_detection, { type: 'smart_turn_v2' })
   assert.equal(session.turn_detection.threshold, undefined)
   assert.equal(session.turn_detection.silence_duration_ms, undefined)
   assert.equal(REALTIME_PROVIDERS.qwen.inputSampleRate, 16000)
@@ -436,11 +569,11 @@ test('configures Qwen Audio Realtime with Smart Turn only', () => {
 })
 
 test('resolves exact DashScope model profiles for sessions and responses', t => {
-  const originalModel = config.audioModel
-  const originalVoice = config.audioVoice
+  const originalModel = config.realtimeModel
+  const originalVoice = config.realtimeVoice
   t.after(() => {
-    config.audioModel = originalModel
-    config.audioVoice = originalVoice
+    config.realtimeModel = originalModel
+    config.realtimeVoice = originalVoice
   })
 
   for (const [model, label, family, voice, turnDetection] of [
@@ -459,15 +592,29 @@ test('resolves exact DashScope model profiles for sessions and responses', t => 
       { type: 'semantic_vad' },
     ],
     [
-      DEFAULT_DASHSCOPE_REALTIME_MODEL,
+      DASHSCOPE_AUDIO_31_REALTIME_MODEL,
+      'Qwen Audio 3.1 Realtime Plus',
+      'audio',
+      'longanqian_v3.1',
+      { type: 'smart_turn_v2' },
+    ],
+    [
+      DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+      'Qwen Audio 3.1 Realtime Flash',
+      'audio',
+      'longanqian_v3.1',
+      { type: 'smart_turn_v2' },
+    ],
+    [
+      DASHSCOPE_AUDIO_30_REALTIME_MODEL,
       'Qwen Audio 3.0 Realtime Plus',
       'audio',
       'longanqian',
       { type: 'smart_turn' },
     ],
   ]) {
-    config.audioModel = model
-    config.audioVoice = ''
+    config.realtimeModel = model
+    config.realtimeVoice = ''
     const profile = REALTIME_PROVIDERS.qwen.modelProfile()
     const session = REALTIME_PROVIDERS.qwen.buildSession({ configured: false })
 
@@ -480,6 +627,10 @@ test('resolves exact DashScope model profiles for sessions and responses', t => 
       family !== 'omni',
     )
     assert.equal(session.voice, voice)
+    assert.equal(session.input_audio_format, 'pcm')
+    assert.equal(session.output_audio_format, 'pcm')
+    assert.equal(Object.hasOwn(session, 'audio'), false)
+    assert.ok(session.tools.some(tool => tool.function?.name === 'spawn_thinking'))
     assert.deepEqual(profile.sessionDefaults.turnDetection, turnDetection)
     assert.deepEqual(session.turn_detection, turnDetection)
     assert.deepEqual(session.modalities, ['text', 'audio'])
@@ -490,16 +641,39 @@ test('resolves exact DashScope model profiles for sessions and responses', t => 
   }
 })
 
+test('Audio 3.1 keeps voice overrides and initial-only configuration in the shared DashScope provider', t => {
+  const previous = { realtimeModel: config.realtimeModel, realtimeVoice: config.realtimeVoice,
+    realtimeEndpoint: config.realtimeEndpoint }
+  t.after(() => Object.assign(config, previous))
+  Object.assign(config, { realtimeModel: DASHSCOPE_AUDIO_31_REALTIME_MODEL, realtimeVoice: '',
+    realtimeEndpoint: 'wss://workspace.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime' })
+  const provider = REALTIME_PROVIDERS.qwen
+  assert.doesNotThrow(() => provider.validateSessionOptions())
+  assert.equal(new URL(provider.url()).searchParams.get('model'), DASHSCOPE_AUDIO_31_REALTIME_MODEL)
+  assert.equal(provider.voice(), 'longanqian_v3.1')
+  for (const voice of ['longanqian', 'longanhuan_v3.1', 'qwen-audio-3.1-realtime-plus-myvoice-example']) {
+    config.realtimeVoice = voice
+    assert.doesNotThrow(() => provider.validateSessionOptions())
+    assert.equal(provider.buildSession({ configured: false }).voice, voice)
+  }
+  assert.equal(provider.buildSession({ configured: false,
+    sessionOptions: { voice: 'beth_v3.1' } }).voice, 'beth_v3.1')
+  const refresh = provider.buildSession({ configured: true })
+  assert.deepEqual(Object.keys(refresh).sort(), ['instructions', 'tools'])
+  assert.equal(provider.modelProfile().modelCapabilities.imageInput, false)
+  assert.equal(provider.modelProfile().modelCapabilities.videoInput, false)
+})
+
 test('prefers the selected DashScope family voice override over the profile default', t => {
-  const originalModel = config.audioModel
-  const originalVoice = config.audioVoice
+  const originalModel = config.realtimeModel
+  const originalVoice = config.realtimeVoice
   t.after(() => {
-    config.audioModel = originalModel
-    config.audioVoice = originalVoice
+    config.realtimeModel = originalModel
+    config.realtimeVoice = originalVoice
   })
 
-  config.audioModel = DASHSCOPE_OMNI_PLUS_REALTIME_MODEL
-  config.audioVoice = 'custom-omni'
+  config.realtimeModel = DASHSCOPE_OMNI_PLUS_REALTIME_MODEL
+  config.realtimeVoice = 'custom-omni'
   assert.equal(
     REALTIME_PROVIDERS.qwen.buildSession({ configured: false }).voice,
     'custom-omni',
@@ -507,15 +681,15 @@ test('prefers the selected DashScope family voice override over the profile defa
 })
 
 test('prefers a per-session output voice over the process-wide default', t => {
-  const originalModel = config.audioModel
-  const originalVoice = config.audioVoice
+  const originalModel = config.realtimeModel
+  const originalVoice = config.realtimeVoice
   t.after(() => {
-    config.audioModel = originalModel
-    config.audioVoice = originalVoice
+    config.realtimeModel = originalModel
+    config.realtimeVoice = originalVoice
   })
 
-  config.audioModel = DEFAULT_DASHSCOPE_REALTIME_MODEL
-  config.audioVoice = 'longanqian'
+  config.realtimeModel = DEFAULT_DASHSCOPE_REALTIME_MODEL
+  config.realtimeVoice = 'longanqian'
 
   const session = REALTIME_PROVIDERS.qwen.buildSession({
     configured: false,
@@ -526,11 +700,11 @@ test('prefers a per-session output voice over the process-wide default', t => {
 })
 
 test('advertises Omni realtime visual frame transport without claiming turn images', t => {
-  const originalModel = config.audioModel
+  const originalModel = config.realtimeModel
   t.after(() => {
-    config.audioModel = originalModel
+    config.realtimeModel = originalModel
   })
-  config.audioModel = DASHSCOPE_OMNI_PLUS_REALTIME_MODEL
+  config.realtimeModel = DASHSCOPE_OMNI_PLUS_REALTIME_MODEL
 
   const profile = REALTIME_PROVIDERS.qwen.modelProfile()
   const frontend = createQwenFrontend()
@@ -545,11 +719,11 @@ test('advertises Omni realtime visual frame transport without claiming turn imag
 })
 
 test('fails closed for an unknown DashScope model without inferring Omni behavior', t => {
-  const originalModel = config.audioModel
+  const originalModel = config.realtimeModel
   t.after(() => {
-    config.audioModel = originalModel
+    config.realtimeModel = originalModel
   })
-  config.audioModel = 'qwen3.5-omni-plus-realtime-future'
+  config.realtimeModel = 'qwen3.5-omni-plus-realtime-future'
 
   const profile = REALTIME_PROVIDERS.qwen.modelProfile()
   const session = REALTIME_PROVIDERS.qwen.buildSession({ configured: false })
@@ -565,16 +739,16 @@ test('fails closed for an unknown DashScope model without inferring Omni behavio
 })
 
 test('rejects an unknown DashScope model before opening its WebSocket', async t => {
-  const originalModel = config.audioModel
+  const originalModel = config.realtimeModel
   t.after(() => {
-    config.audioModel = originalModel
+    config.realtimeModel = originalModel
   })
-  config.audioModel = 'qwen3.5-omni-flash-realtime-future'
+  config.realtimeModel = 'qwen3.5-omni-flash-realtime-future'
   const frontend = createQwenFrontend()
 
   await assert.rejects(
     frontend.connect(),
-    /不支持的 Realtime 模型.*qwen3\.5-omni-flash-realtime-future.*DashScope Realtime/,
+    /不支持的 Realtime 模型.*qwen3\.5-omni-flash-realtime-future.*DashScope/,
   )
   assert.equal(frontend.ws, null)
 })
@@ -631,25 +805,25 @@ test('rejects malformed optional realtime model profiles', () => {
 })
 
 test('publishes the active DashScope profile without assigning one to s2s', t => {
-  const originalModel = config.audioModel
-  const originalApiKey = config.dashscopeApiKey
+  const originalModel = config.realtimeModel
+  const originalApiKey = config.realtimeCredential
   t.after(() => {
-    config.audioModel = originalModel
-    config.dashscopeApiKey = originalApiKey
+    config.realtimeModel = originalModel
+    config.realtimeCredential = originalApiKey
   })
-  config.audioModel = DASHSCOPE_OMNI_FLASH_REALTIME_MODEL
-  config.dashscopeApiKey = 'configured-for-provider-list-test'
+  config.realtimeModel = DASHSCOPE_OMNI_FLASH_REALTIME_MODEL
+  config.realtimeCredential = 'configured-for-provider-list-test'
 
   const active = describeActiveRealtime('dashscope')
 
   assert.equal(active.modelProfile.id, DASHSCOPE_OMNI_FLASH_REALTIME_MODEL)
-  assert.equal(active.label, 'DashScope Realtime')
+  assert.equal(active.label, 'DashScope')
   assert.equal(active.modelProfile.label, 'Qwen3.5 Omni Flash Realtime')
   assert.equal(active.modelCapabilities.imageInput, true)
   assert.equal(active.transportCapabilities.imageInput, false)
   assert.equal(
     active.providers.find(provider => provider.key === 'dashscope')?.label,
-    'DashScope Realtime',
+    'DashScope',
   )
   assert.deepEqual(
     active.providers.find(provider => provider.key === 'dashscope')
@@ -658,7 +832,10 @@ test('publishes the active DashScope profile without assigning one to s2s', t =>
       DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL,
       DASHSCOPE_OMNI_FLASH_REALTIME_MODEL,
       DASHSCOPE_OMNI_PLUS_REALTIME_MODEL,
-      DEFAULT_DASHSCOPE_REALTIME_MODEL,
+      DASHSCOPE_AUDIO_31_LIVE_MODEL,
+      DASHSCOPE_AUDIO_31_REALTIME_MODEL,
+      DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+      DASHSCOPE_AUDIO_30_REALTIME_MODEL,
       DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL,
     ],
   )
@@ -677,7 +854,7 @@ test('client text-only hints do not change the Qwen Realtime session', () => {
   })
 
   assert.deepEqual(session.modalities, ['text', 'audio'])
-  assert.deepEqual(session.turn_detection, { type: 'smart_turn' })
+  assert.deepEqual(session.turn_detection, { type: 'smart_turn_v2' })
   assert.deepEqual(
     REALTIME_PROVIDERS.qwen
       .buildSpeakResponse('完成', { textOnly: true })
@@ -778,11 +955,11 @@ test('adds an event id to realtime client events', () => {
 })
 
 test('Omni can start video with a muted microphone using one silent audio prefix', t => {
-  const originalModel = config.audioModel
+  const originalModel = config.realtimeModel
   t.after(() => {
-    config.audioModel = originalModel
+    config.realtimeModel = originalModel
   })
-  config.audioModel = DASHSCOPE_OMNI_PLUS_REALTIME_MODEL
+  config.realtimeModel = DASHSCOPE_OMNI_PLUS_REALTIME_MODEL
   const frontend = createQwenFrontend()
   const sent = []
   frontend.ws = {
@@ -906,7 +1083,7 @@ test('uses a trusted session Assistant Profile without changing core policy', ()
   assert.match(prompt, /<assistant_profile authority="persona_only">[\s\S]*行动派座舱伙伴/u)
   assert.doesNotMatch(prompt, /默认自然、直接、可靠/u)
   assert.match(prompt, /与用户进行全双工语音交互的统一助手/u)
-  assert.match(prompt, /工具 description 和 schema 是各项能力的调用契约/u)
+  assert.match(prompt, /仅使用本轮实际提供的工具，并遵守其 description 和 schema/u)
 })
 
 test('builds cache-friendly policy, identity, memory and reconnect context', () => {
@@ -938,13 +1115,10 @@ test('builds cache-friendly policy, identity, memory and reconnect context', () 
   assert.match(prompt, /不要要求用户额外说“记住”或“以后”/)
   assert.match(prompt, /“这次”、“今天”或“暂时”[\s\S]*不保存为长期记忆/)
   assert.match(prompt, /清除冲突或归类错误的旧内容/)
-  assert.match(prompt, /选择最直接且足够的处理方式/)
-  assert.match(prompt, /`spawn_thinking` 声明能力范围[\s\S]*统一的执行入口/)
-  assert.match(prompt, /必须调用它，不能提前声称“做不到”/)
-  assert.match(prompt, /可通过已注册工具完成的事就是你的能力/)
-  assert.match(prompt, /不要先说自己不能做/)
+  assert.match(prompt, /仅使用本轮实际提供的工具，并遵守其 description 和 schema/)
+  assert.match(prompt, /不要未经尝试就声称做不到/)
+  assert.match(prompt, /可由工具查明的信息交给工具获取/)
   assert.match(prompt, /不要因一次工具\s*调用而忽略其余请求/)
-  assert.match(prompt, /用户应当能够继续交谈/)
   assert.match(prompt, /避免空泛承接、重复用户要求/)
   assert.match(prompt, /# Instruction hierarchy/)
   assert.match(prompt, /<assistant_profile authority="persona_only">/)
@@ -967,7 +1141,7 @@ test('builds cache-friendly policy, identity, memory and reconnect context', () 
   assert.doesNotMatch(prompt, /ASSISTANT\.md|USER\.md|MEMORY\.md/)
   assert.match(prompt, /# Voice interaction/)
   assert.match(prompt, /没有新信息时不要说话/)
-  assert.match(prompt, /最终结果会通过单独的结果上下文到达/)
+  assert.match(prompt, /最终结果会通过 Gateway 提供的 `<background_work_result>` 结果上下文到达/)
   assert.doesNotMatch(prompt, /\[COMPLETE\]/)
   assert.doesNotMatch(prompt, /get_agent_tasks|reply_agent_permission/)
   assert.match(prompt, /respond_permission/)
@@ -1018,24 +1192,6 @@ test('builds cache-friendly policy, identity, memory and reconnect context', () 
   assert.match(notes.function.parameters.properties.action.description, /clear[\s\S]*保留清单[\s\S]*drop 删除整个清单/)
   assert.deepEqual(notes.function.parameters.required, ['action'])
 
-  const spawnThinking = REALTIME_PROVIDERS.qwen
-    .buildSession({ configured: false })
-    .tools.find(tool => (
-      tool.function.name === SPAWN_THINKING_TOOL_NAME
-    ))
-  assert.ok(spawnThinking.function.description.trim())
-  assert.match(
-    spawnThinking.function.parameters.properties.objective.description,
-    /保留执行方式及与既有工作的关系.*不要规定用户未要求的具体工具、Agent 或 Session/,
-  )
-  assert.match(
-    spawnThinking.function.parameters.properties.objective.description,
-    /忠实、完整且自包含地转达用户要做什么及其明确约束/,
-  )
-  assert.match(
-    spawnThinking.function.parameters.properties.objective.description,
-    /后台不会收到前台的完整对话、个性化偏好或长期记忆/,
-  )
   const status = REALTIME_PROVIDERS.qwen
     .buildSession({ configured: false })
     .tools.find(tool => tool.function.name === 'get_agent_task_status')
@@ -1065,12 +1221,14 @@ test('builds cache-friendly policy, identity, memory and reconnect context', () 
   assert.match(permissionText, /permission_id=permission-one/)
   assert.match(permissionText, /task_id=task_42/)
   assert.doesNotMatch(permissionText, /authorization_id/)
-  assert.match(permission.response.instructions, /自然、简短地说明待执行的工作/)
-  assert.match(permission.response.instructions, /是否同意授权/)
-  assert.doesNotMatch(permission.response.instructions, /用一句完整的话/)
-  assert.match(permission.response.instructions, /不要提供或要求复述固定口令/)
-  assert.doesNotMatch(permission.response.instructions, /后续权限会自动允许/)
-  assert.doesNotMatch(permission.response.instructions, /必须明确告诉用户/)
+  assert.ok(permissionText.includes(`response_guidance=${permissionResponseInstructions}`))
+  assert.equal(Object.hasOwn(permission.response, 'instructions'), false)
+  assert.match(permissionText, /自然、简短地说明待执行的工作/)
+  assert.match(permissionText, /是否同意授权/)
+  assert.doesNotMatch(permissionText, /用一句完整的话/)
+  assert.match(permissionText, /不要提供或要求复述固定口令/)
+  assert.doesNotMatch(permissionText, /后续权限会自动允许/)
+  assert.doesNotMatch(permissionText, /必须明确告诉用户/)
 })
 
 test('refreshes live session instructions after frontend context changes', async () => {
@@ -1165,7 +1323,7 @@ test('restores recent conversation through the shared GA session lifecycle', () 
   assert.equal(sent[0].type, 'session.update')
   assert.doesNotMatch(sent[0].session.instructions, /此前正在处理项目/)
   assert.equal(sent[1].type, 'conversation.item.create')
-  assert.match(sent[1].item.id, /^msg_[0-9a-f]{32}$/)
+  assert.match(sent[1].item.id, /^msg_[0-9a-f]{28}$/)
   assert.match(sent[1].item.content[0].text, /此前正在处理项目/)
   frontend.handleProviderEvent({ type: 'conversation.item.created', item: sent[1].item })
 })
@@ -1320,6 +1478,235 @@ test('can close a stale function call without creating a new model response', as
     item: { id: sent[0].item.id, type: 'function_call_output' },
   })
   await outcome
+})
+
+const tick = () => new Promise(resolve => setImmediate(resolve))
+
+// A ready Qwen frontend with capability overrides that records what it sends.
+function capableFrontend(t, capabilities = {}, provider = {}) {
+  const qwen = REALTIME_PROVIDERS.qwen
+  const frontend = new RealtimeFrontend({
+    provider: { ...qwen, ...provider, capabilities: { ...qwen.capabilities, ...capabilities } },
+  })
+  const sent = []
+  frontend.ready = true
+  frontend.ws = { readyState: 1, send: raw => sent.push(JSON.parse(raw)), close() {} }
+  t.after(() => frontend.close())
+  const emit = event => frontend.handleLifecycle(event)
+  return {
+    frontend,
+    payloads: () => sent,
+    wire: () => sent.map(payload => payload.item?.type || payload.type),
+    created: (id, marks) => emit({ type: 'response.created', response: { id }, ...marks }),
+    done: (id, marks) => emit({ type: 'response.done', response: { id, status: 'completed' }, ...marks }),
+    openCall: (callId, responseId) => emit({ type: 'response.function_call_arguments.done', response_id: responseId,
+      call_id: callId, name: 'lookup', arguments: '{}' }),
+    acknowledge: index => emit({ type: 'conversation.item.created', item: { id: sent[index].item.id } }),
+  }
+}
+
+for (const toolOutputsBeforeResponse of [true, false]) {
+  test(`a Gateway request queued during a tool call ${toolOutputsBeforeResponse ? 'goes after its output' : 'keeps its queue order'}`, async t => {
+    const { frontend, wire, created, done, openCall, acknowledge } = capableFrontend(t, { toolOutputsBeforeResponse })
+    created('backend')
+    openCall('call_1', 'backend')
+    const request = frontend.ensureResponse({ turnId: 'turn-1' })
+    const output = frontend.sendFunctionOutput('call_1', { ok: true }, {}, { createResponse: false })
+    await tick()
+    assert.deepEqual(wire(), [])
+    done('backend')
+    await tick()
+    if (toolOutputsBeforeResponse) {
+      assert.deepEqual(wire(), ['function_call_output'], 'the request waits for the output')
+      acknowledge(0)
+      await output
+      await tick()
+      assert.deepEqual(wire(), ['function_call_output', 'response.create'])
+    } else {
+      assert.deepEqual(wire(), ['response.create'], 'other providers keep the queue order')
+    }
+    created('requested')
+    done('requested')
+    assert.equal((await request).completed, true)
+    if (!toolOutputsBeforeResponse) {
+      await tick()
+      assert.deepEqual(wire(), ['response.create', 'function_call_output'])
+      acknowledge(1)
+      await output
+    }
+  })
+}
+
+test('a call that failed without an output is answered and stops holding Gateway requests', async t => {
+  const { frontend, wire, openCall, acknowledge } = capableFrontend(t, { toolOutputsBeforeResponse: true })
+  openCall('call_failed')
+  const request = frontend.ensureResponse({ turnId: 'turn-1' })
+  await tick()
+  assert.deepEqual(wire(), [])
+  const failed = frontend.failCall('call_failed', { error: true })
+  await tick()
+  acknowledge(0)
+  await failed
+  await tick()
+  assert.deepEqual(wire(), ['function_call_output', 'response.create'])
+  // Answered once: a second failure sends nothing.
+  await frontend.failCall('call_failed', { error: true })
+  assert.deepEqual(wire(), ['function_call_output', 'response.create'])
+  frontend.close()
+  assert.equal((await request).cancelled, true)
+  // Without the capability no call is tracked, so a failure sends nothing.
+  const other = capableFrontend(t)
+  other.openCall('call_failed')
+  await other.frontend.failCall('call_failed', { error: true })
+  assert.deepEqual(other.wire(), [])
+})
+
+test('a pending-permission request held for an open call is dropped once that call settles the permission', async t => {
+  const { frontend, wire, openCall, acknowledge } = capableFrontend(t, { toolOutputsBeforeResponse: true })
+  openCall('call_answer')
+  let pending = true
+  const request = frontend.ensureResponse({ turnId: 'turn-1' }, {
+    shouldCreate: permissionResponseGate({ isCandidate: () => true, hasPendingPermission: () => pending, claim() {} }),
+  })
+  await tick()
+  pending = false
+  const answered = frontend.sendFunctionOutput('call_answer', { status: 'approved' }, {}, { createResponse: false })
+  await tick()
+  acknowledge(0)
+  await answered
+  assert.equal((await request).skipped, true)
+  assert.equal(wire().includes('response.create'), false)
+})
+
+test('a Gateway request is sent in the same tick as its final check', async t => {
+  const { frontend, wire } = capableFrontend(t)
+  let checks = 0
+  frontend.ensureResponse({}, {
+    // A cancel right after the final check still finds the request sent.
+    shouldCreate: () => {
+      if (++checks === 2) queueMicrotask(() => frontend.cancel())
+      return true
+    },
+  })
+  await tick()
+  assert.deepEqual(wire(), ['response.create', 'response.cancel'])
+})
+
+for (const [label, drop, queueOpen] of [
+  ['a stop', frontend => frontend.cancel(), true],
+  ['dropping the request', frontend => frontend.cancelResponses(() => true), true],
+  ['closing the session', frontend => frontend.close(), false],
+]) {
+  test(`${label} ends a Gateway request held for an open call${queueOpen ? ' and frees the queue behind it' : ''}`, async t => {
+    const { frontend, wire, openCall, acknowledge } = capableFrontend(t, { toolOutputsBeforeResponse: true })
+    openCall('call_slow')
+    const held = frontend.ensureResponse({ turnId: 'turn-1' })
+    await tick()
+    drop(frontend)
+    if (queueOpen) {
+      const context = frontend.appendUserContext('typed after the stop')
+      await tick()
+      assert.deepEqual(wire(), ['message'])
+      acknowledge(0)
+      await context
+    }
+    assert.equal((await held).cancelled, true)
+    if (!queueOpen) assert.deepEqual(wire(), [])
+  })
+}
+
+for (const toolOutputsBeforeResponse of [true, false]) {
+  test(`results the Gateway does not voice ${toolOutputsBeforeResponse ? 'still continue the response that made the calls, once' : 'send nothing more on other providers'}`, async t => {
+    const { frontend, wire, created, done, openCall } = capableFrontend(t, { toolOutputsBeforeResponse, acknowledgesConversationItems: false })
+    created('backend')
+    openCall('call_1', 'backend')
+    done('backend')
+    await frontend.sendFunctionOutput('call_1', { status: 'superseded' }, {}, { createResponse: false })
+    const continued = frontend.continueToolResults({ turnId: 'turn-1' })
+    await tick()
+    if (!toolOutputsBeforeResponse) {
+      assert.deepEqual(await continued, { skipped: true })
+      assert.deepEqual(wire(), ['function_call_output'])
+      return
+    }
+    assert.deepEqual(wire(), ['function_call_output', 'response.create'])
+    created('backend')
+    done('backend')
+    assert.equal((await continued).completed, true)
+    // Continued once: a later continuation or follow-up finds nothing to resume.
+    assert.equal((await frontend.continueToolResults({})).skipped, true)
+    assert.equal((await frontend.ensureResponse({}, { afterToolResults: true })).skipped, true)
+    // An output for a call this connection is not waiting on is not sent.
+    await frontend.sendFunctionOutput('call_from_an_earlier_connection', { ok: true }, {}, { createResponse: false })
+    assert.deepEqual(wire(), ['function_call_output', 'response.create'])
+  })
+}
+
+test('a response a request already continued before it ended owes no second continuation', t => {
+  const { frontend, created, done, openCall } = capableFrontend(t, { toolOutputsBeforeResponse: true })
+  // Results submitted and continued while the response still ran.
+  created('early')
+  openCall('call_1', 'early')
+  frontend.send({ type: 'response.create' })
+  done('early')
+  assert.equal(frontend.continuationOwed, false)
+  // An error that names no response is not the end of the one running.
+  created('late')
+  openCall('call_2', 'late')
+  frontend.handleLifecycle({ type: 'error', error: { message: 'unrelated' } })
+  done('late')
+  assert.equal(frontend.continuationOwed, true)
+})
+
+test('on a full-duplex frontend a request to speak is answered only by a playback response', async t => {
+  const { frontend, created, done } = capableFrontend(t, { concurrentVoicePlayback: true }, { buildSpeakResponse: say => ({ say }) })
+  const responseCreate = response => (response?.say ? { type: 'speech.say', text: response.say } : { type: 'response.create' })
+  frontend.protocol = { ...frontend.protocol, responseCreate }
+  const spoken = frontend.speak('hello')
+  await tick()
+  // A backend response the model started meanwhile does not take it.
+  created('backend')
+  assert.equal(frontend.responseWaiters.has('backend'), false)
+  created('say', { __voicePlayback: true })
+  assert.equal(frontend.responseWaiters.has('say'), true)
+  done('say', { __voicePlayback: true })
+  assert.equal((await spoken).completed, true)
+  done('backend')
+})
+
+test('a stop sends the frame the protocol returns to stop speech, only on a full-duplex frontend', t => {
+  for (const concurrentVoicePlayback of [true, false]) {
+    const { frontend, wire } = capableFrontend(t, { concurrentVoicePlayback })
+    frontend.protocol = { ...frontend.protocol, interruptPlayback: ({ stop }) => (stop ? { type: 'speech.stop' } : null) }
+    frontend.cancel({ reason: 'user_interruption' })
+    frontend.cancel()
+    assert.deepEqual(wire(), concurrentVoicePlayback ? ['speech.stop'] : [])
+  }
+})
+
+test('a user interruption cancels the active response on a frontend without concurrentVoicePlayback', async t => {
+  const { frontend, wire, created } = capableFrontend(t)
+  const interrupted = frontend.speak('旧播报')
+  await tick()
+  created('response-interrupted')
+  frontend.cancel({ reason: 'user_interruption' })
+  assert.deepEqual(wire(), ['response.create', 'response.cancel'])
+  assert.deepEqual(await interrupted, { cancelled: true, phase: 'completion' })
+})
+
+test('a protocol send with correlate: false leaves the pending Gateway request alone', async t => {
+  const { frontend, payloads } = capableFrontend(t)
+  frontend.protocol = { ...frontend.protocol, correlateResponseCreate: (payload, requestId) => ({ ...payload, requestId }) }
+  const request = frontend.ensureResponse({ turnId: 'turn-1' })
+  await tick()
+  const [pending] = frontend.pendingResponses
+  const correlated = pending.responsePayload
+  assert.ok(correlated.requestId)
+  frontend.send({ type: 'response.create' }, { correlate: false })
+  assert.equal(pending.responsePayload, correlated)
+  assert.equal(payloads().at(-1).requestId, undefined)
+  frontend.close()
+  await request
 })
 
 test('accepts an Omni conversation item receipt with a provider-assigned id', async () => {
@@ -1671,6 +2058,7 @@ test('can expose permission context before its response queue becomes idle', asy
   })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(sent[1].type, 'response.create')
+  assert.equal(Object.hasOwn(sent[1].response, 'instructions'), false)
   frontend.handleLifecycle({
     type: 'response.created',
     response: { id: 'response-permission' },
@@ -1732,6 +2120,27 @@ test('injects progress with response-scoped presentation instructions', async ()
   assert.equal((await outcome).completed, true)
 })
 
+test('a cancellation acknowledgement is delivered even after local active-response cleanup', () => {
+  const events = []
+  const frontend = createQwenFrontend({ onEvent: event => events.push(event) })
+  frontend.ready = true
+  frontend.send = () => {}
+  frontend.handleProviderEvent({ type: 'response.created', response: { id: 'late-cancel' } })
+  frontend.cancel()
+  frontend.activeResponses.delete('late-cancel')
+  frontend.handleProviderEvent({ type: 'response.done', response: { id: 'late-cancel', status: 'cancelled' } })
+  assert.ok(events.some(event => event.type === 'response.done' && event.response.status === 'cancelled'))
+  assert.equal(frontend.responseSlot.blocked, false)
+  frontend.handleProviderEvent({
+    type: 'response.function_call_arguments.done', response_id: 'late-cancel',
+    call_id: 'late-vehicle-call', name: 'vehicle_window_control',
+    arguments: '{"action":"open","window":"windowFL"}',
+  })
+  assert.equal(events.some(event => event.call_id === 'late-vehicle-call'), false,
+    'Qwen output from a finished cancelled response cannot reach the tool runtime')
+  frontend.close()
+})
+
 test('cancelling a response before response.created releases its queue entry', async () => {
   const frontend = createQwenFrontend()
   frontend.ready = true
@@ -1746,6 +2155,17 @@ test('cancelling a response before response.created releases its queue entry', a
     phase: 'start',
   })
   assert.equal(frontend.pendingResponses.length, 0)
+})
+
+test('cancellation acknowledgement clears playback bookkeeping with the active responses', () => {
+  const frontend = createQwenFrontend()
+  frontend.activeResponses.add('response-1')
+  frontend.playbackResponses.add('response-1')
+  frontend.responseSlot.phase = 'cancelling'
+  frontend.handleLifecycle({ type: 'error', error: { message: 'no active response' } })
+  assert.equal(frontend.activeResponses.size, 0)
+  assert.equal(frontend.playbackResponses.size, 0)
+  assert.equal(frontend.responseSlot.phase, 'idle')
 })
 
 test('cancelling an active response releases queued input after cancellation acknowledgement', async () => {
@@ -1891,6 +2311,48 @@ test('associates an unscoped provider error with the sole active response', asyn
     responseId: 'response-error',
     status: undefined,
   })
+  assert.equal(frontend.activeResponses.size, 0)
+})
+
+test('playback markers are ignored without the concurrentVoicePlayback capability', async t => {
+  const { frontend, created, done } = capableFrontend(t)
+  const outcome = frontend.speak('测试')
+  await tick()
+  created('marked', { __voicePlayback: true, __voiceAutomatic: true })
+  assert.equal(frontend.responseWaiters.has('marked'), true)
+  assert.equal(frontend.playbackResponses.size, 0)
+  assert.equal(frontend.gatingResponsesActive(), true)
+  done('marked')
+  assert.equal((await outcome).completed, true)
+})
+
+test('an error naming another response leaves the sole waiting request alone', async () => {
+  const frontend = createQwenFrontend()
+  frontend.ready = true
+  frontend.send = () => {}
+
+  const outcome = frontend.speak('测试')
+  await new Promise(resolve => setImmediate(resolve))
+  frontend.handleLifecycle({ type: 'response.created', response: { id: 'requested' } })
+  frontend.handleLifecycle({ type: 'response.created', response: { id: 'automatic' } })
+  // The automatic reply fails; the error names it.
+  frontend.handleLifecycle({
+    type: 'error',
+    response_id: 'automatic',
+    error: { message: 'automatic reply failed' },
+  })
+  assert.equal(frontend.activeResponses.has('automatic'), false)
+  assert.equal(frontend.responseWaiters.has('requested'), true)
+  // An error naming an untracked response settles nothing.
+  frontend.handleLifecycle({
+    type: 'error',
+    response_id: 'command-1',
+    error: { message: 'command rejected' },
+  })
+  assert.equal(frontend.responseWaiters.has('requested'), true)
+
+  frontend.handleLifecycle({ type: 'response.done', response: { id: 'requested', status: 'completed' } })
+  assert.equal((await outcome).completed, true)
   assert.equal(frontend.activeResponses.size, 0)
 })
 
@@ -2061,8 +2523,8 @@ test('namespaces GA conversation item ids by item type', async () => {
 
   // The GA schema rejects an id from the wrong namespace outright, so the
   // prefix has to match the item type rather than a generic "item_".
-  assert.match(sent[0].item.id, /^fco_[0-9a-f]{32}$/)
-  assert.match(sent[1].item.id, /^msg_[0-9a-f]{32}$/)
+  assert.match(sent[0].item.id, /^fco_[0-9a-f]{28}$/)
+  assert.match(sent[1].item.id, /^msg_[0-9a-f]{28}$/)
 })
 
 test('keeps the beta dialect on a single conversation item id namespace', async () => {
@@ -2193,23 +2655,68 @@ test('surfaces a refusal a compliant provider cannot retry', async () => {
   assert.equal((await outcome).failed, true)
 })
 
+test('Qwen retries a response refused by its occupied session response slot', async () => {
+  const frontend = createQwenFrontend()
+  const sent = []
+  const retried = []
+  frontend.ready = true
+  frontend.ws = {
+    readyState: 1,
+    send: raw => sent.push(JSON.parse(raw)),
+  }
+  frontend.retryRefusedResponse = pending => retried.push(pending)
+
+  frontend.speak('后台结果', 'agent', { taskId: 'task-qwen-race' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(sent.filter(event => event.type === 'response.create').length, 1)
+
+  const refusal = {
+    type: 'error',
+    error: {
+      code: 'invalid_value',
+      type: 'invalid_request_error',
+      message: 'Cannot create response while another response is in progress.',
+    },
+  }
+  frontend.handleLifecycle(refusal)
+
+  assert.equal(refusal.__voiceRetried, true)
+  assert.equal(retried.length, 1)
+  assert.equal(retried[0].origin, 'agent')
+  assert.equal(retried[0].busyRetries, 1)
+  assert.equal(retried[0].settled, false)
+  assert.equal(retried[0].responsePayload.type, 'response.create')
+  frontend.settlePending(retried[0], { cancelled: true })
+})
+
 test('the Qwen provider exposes its supported realtime capabilities', () => {
   const qwen = createQwenFrontend()
 
   assert.deepEqual(qwen.capabilities, {
     acknowledgesSessionUpdate: true,
     singleResponseSlot: true,
+    requiresResponseCreated: true,
     responseMetadataCorrelation: false,
     perResponseInstructions: true,
+    permissionGuidanceInEnvelope: true,
     sessionOutputVoice: true,
     conversationItemIdEcho: true,
     acknowledgesConversationItems: true,
     restoreConversationContext: true,
     conversationItems: true,
+    contextOnlyItems: true,
     automaticToolResponses: false,
+    automaticUserResponses: false,
     clientResponses: true,
+    nativeDelegation: false,
+    nativeSessionContext: false,
     mutableSession: true,
     imageRequiresAudioStart: true,
+    concurrentVoicePlayback: false,
+    toolOutputsBeforeResponse: false,
+    interruptionPlaysOut: false,
+    pacedOutputAudio: false,
+    inputMuteOnSleep: false,
   })
 })
 
@@ -2223,6 +2730,7 @@ test('per-response instructions require explicit provider opt-in', () => {
   })
 
   assert.equal(frontend.capabilities.perResponseInstructions, false)
+  assert.equal(frontend.capabilities.permissionGuidanceInEnvelope, false)
   assert.equal(frontend.capabilities.sessionOutputVoice, false)
 })
 
@@ -2451,6 +2959,47 @@ test('connects to an OpenAI Realtime-compatible speech-to-speech server', async 
     rate: 24000,
   })
 })
+
+for (const [source, code, reason] of [
+  ['client', 1000, ''],
+  ['server', 1000, 'session complete'],
+  ['server', 1011, 'synthetic upstream failure'],
+  ['terminated', 1006, ''],
+]) {
+  test(`transport diagnostics preserve ${source} close code ${code} and reason`, { timeout: 5000 }, async t => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+    await new Promise(resolve => server.once('listening', resolve))
+    let peer
+    server.once('connection', socket => {
+      peer = socket
+      socket.send(JSON.stringify({ type: 'session.created' }))
+    })
+    const diagnostics = []
+    const frontend = new RealtimeFrontend({
+      provider: {
+        ...REALTIME_PROVIDERS['speech-to-speech'],
+        isConfigured: () => true,
+        url: () => `ws://127.0.0.1:${server.address().port}/v1/realtime`,
+      },
+      onDiagnostic: event => diagnostics.push(event),
+    })
+    t.after(async () => {
+      frontend.close()
+      for (const socket of server.clients) socket.terminate()
+      await new Promise(resolve => server.close(resolve))
+    })
+    await frontend.connect()
+    const closed = new Promise(resolve => { frontend.onClose = resolve })
+    if (source === 'client') frontend.close()
+    else if (source === 'terminated') peer.terminate()
+    else peer.close(code, reason)
+    await closed
+    assert.deepEqual(diagnostics.filter(event => event.event === 'realtime.transport_closed'), [{
+      event: 'realtime.transport_closed', provider: 'speech-to-speech', code, reason,
+    }])
+    assert.equal(frontend.ready, false)
+  })
+}
 
 test('sends provider connection messages before regular realtime traffic', async t => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })

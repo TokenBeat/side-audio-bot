@@ -12,6 +12,9 @@ import {
 } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { inspectBackendRuntimePackage } from './runtime-package.mjs'
+import { usesAutomaticBackendConfiguration } from './onboarding.mjs'
+import { backendVoiceReuse } from './voice-reuse.mjs'
+import { backendSetupCommandEnvironment } from './environment.mjs'
 import {
   backendDefinition,
   backendNames,
@@ -115,9 +118,17 @@ function versionAtLeast(actual, minimum) {
   return true
 }
 
+function versionProbeEnvironment(env) {
+  return {
+    ...backendSetupCommandEnvironment(env),
+    MUSE_NO_AUTO_UPDATE: '1',
+    MUSE_LAUNCHER_INSTALL: '0',
+  }
+}
+
 function defaultReadVersion(command, { env, platform }) {
   const result = spawnSync(windowsShellCommand(command, platform), ['--version'], {
-    env,
+    env: versionProbeEnvironment(env),
     encoding: 'utf8',
     timeout: 5000,
     shell: platform === 'win32',
@@ -144,7 +155,7 @@ function defaultReadVersionAsync(command, {
     let child
     try {
       child = spawn(windowsShellCommand(command, platform), ['--version'], {
-        env,
+        env: versionProbeEnvironment(env),
         windowsHide: true,
         shell: platform === 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -163,41 +174,6 @@ function defaultReadVersionAsync(command, {
     }, timeoutMs)
     timer.unref?.()
   })
-}
-
-function packageIdentity(packageSpec) {
-  const value = clean(packageSpec)
-  const separator = value.lastIndexOf('@')
-  if (separator <= 0) return { name: value, version: '' }
-  return {
-    name: value.slice(0, separator),
-    version: value.slice(separator + 1),
-  }
-}
-
-function defaultReadGlobalPackages(command, { env, platform }) {
-  if (!command) return { known: false, packages: {} }
-  const result = spawnSync(
-    windowsShellCommand(command, platform),
-    ['list', '-g', '--depth=0', '--json'],
-    {
-      env,
-      encoding: 'utf8',
-      timeout: 5_000,
-      shell: platform === 'win32',
-      windowsHide: true,
-    },
-  )
-  try {
-    const parsed = JSON.parse(result.stdout || '{}')
-    return {
-      known: Boolean(parsed.dependencies),
-      packages: Object.fromEntries(Object.entries(parsed.dependencies || {})
-        .map(([name, details]) => [name, clean(details?.version)])),
-    }
-  } catch {
-    return { known: false, packages: {} }
-  }
 }
 
 function explicitRuntime(id, env, find) {
@@ -269,6 +245,10 @@ function explicitRuntime(id, env, find) {
       return manifest && existsSync(manifest) && corepack
         ? { ready: true, source: 'source', path: directory }
         : { ready: false, issue: 'OpenClaw 源码目录或 corepack 不可用' }
+    }
+    if (runtime === 'auto' && !clean(env.OPENCLAW_BUNDLE_BIN)) {
+      const path = find('openclaw')
+      if (path) return { ready: true, source: 'installed', path }
     }
     const bundle = expandHome(
       clean(env.OPENCLAW_BUNDLE_BIN)
@@ -359,12 +339,51 @@ function inspectBackend(id, {
   platform,
   find,
   readVersion,
-  readGlobalPackages,
   selected,
 }) {
   const definition = backendDefinition(id)
   const spec = definition?.setup
   if (!spec) throw new Error(`后台 ${id} 缺少 setup 配置`)
+  if (spec.integration === 'llm') {
+    const apiKey = clean(
+      backendVoiceReuse(id, env)?.apiKey
+      || env.QWEN_AUDIO_AGENT_LLM_API_KEY
+      || env.DASHSCOPE_API_KEY
+      || env.OPENAI_API_KEY,
+    )
+    const model = clean(env.QWEN_AUDIO_AGENT_BACKEND_MODEL)
+    const issues = [
+      ...(!apiKey ? ['请设置 QWEN_AUDIO_AGENT_LLM_API_KEY（或 DASHSCOPE_API_KEY / OPENAI_API_KEY）'] : []),
+      ...(!model || model.toLowerCase() === 'auto'
+        ? ['请设置 QWEN_AUDIO_AGENT_BACKEND_MODEL']
+        : []),
+    ]
+    const ready = issues.length === 0
+    return {
+      id,
+      label: definition.label,
+      selected: id === selected,
+      ready,
+      backend: {
+        ready,
+        source: 'api',
+        path: '',
+        installed: true,
+        ...(!ready ? { issue: issues.join('；') } : {}),
+      },
+      adapter: {
+        ready: true,
+        source: 'builtin',
+        path: '',
+        installed: true,
+      },
+      integration: spec.integration,
+      configuration: 'api',
+      authentication: 'api-key',
+      issues,
+      platform,
+    }
+  }
   const configured = spec.commandEnvironment
     ? environmentValue(env, spec.commandEnvironment)
     : environmentValue(env, spec.executableEnvironment)
@@ -375,12 +394,8 @@ function inspectBackend(id, {
   const runtime = runtimeEnvironment
     ? clean(env[runtimeEnvironment] || 'auto').toLowerCase()
     : ''
-  const automaticBailian = (
-    ['opencode', 'openclaw'].includes(id)
-    && Boolean(clean(env.DASHSCOPE_API_KEY))
-    && Boolean(clean(env.QWEN_AUDIO_AGENT_BACKEND_MODEL))
-    && clean(env.QWEN_AUDIO_AGENT_BACKEND_MODEL).toLowerCase() !== 'auto'
-  )
+  const voiceReuse = backendVoiceReuse(id, env)
+  const automaticConfiguration = usesAutomaticBackendConfiguration(id, env)
   // 桌面版运行时不做 npx 自动部署，检测同样关闭 managed 回退分支。
   const installedOnly = clean(env.QWEN_AUDIO_AGENT_DESKTOP_INSTALLED_ONLY) === '1'
   let backend = explicitRuntime(id, env, find)
@@ -407,7 +422,7 @@ function inspectBackend(id, {
       && runtime === 'auto'
     ) {
       const npx = find('npx')
-      if (npx && automaticBailian) {
+      if (npx && automaticConfiguration) {
         backend = {
           ready: true,
           source: 'managed',
@@ -428,30 +443,20 @@ function inspectBackend(id, {
     const version = readVersion(backend.path)
     backend.version = version
     if (!versionAtLeast(version, spec.minimumVersion)) {
-      const npx = !installedOnly && runtime === 'auto' ? find('npx') : ''
-      if (npx && automaticBailian) {
-        backend = {
-          ready: true,
-          source: 'managed',
-          path: npx,
-          fallbackFromVersion: version,
-        }
-      } else {
-        backend.ready = false
-        backend.issue = npx
-          ? `OpenCode ${version || '版本未知'} 不兼容；自动部署需要 `
-            + 'DASHSCOPE_API_KEY 和 QWEN_AUDIO_AGENT_BACKEND_MODEL'
-          : version
-            ? `OpenCode ${version} 低于最低版本 ${spec.minimumVersion}`
-            : '无法确认 OpenCode 版本'
-      }
+      backend.ready = false
+      backend.issue = version
+        ? `OpenCode ${version} 低于最低版本 ${spec.minimumVersion}；请自行升级`
+        : '无法确认 OpenCode 版本'
     }
   }
 
-  if (backend.ready && id !== 'opencode' && spec.minimumVersion) {
+  if (backend.ready && id !== 'opencode' && (spec.minimumVersion || spec.voiceReuseMinimumVersion)) {
     const version = readVersion(backend.path)
     backend.version = version
-    if (!versionAtLeast(version, spec.minimumVersion)) {
+    if (spec.voiceReuseMinimumVersion) {
+      backend.voiceReuseAvailable = versionAtLeast(version, spec.voiceReuseMinimumVersion)
+    }
+    if (spec.minimumVersion && !versionAtLeast(version, spec.minimumVersion)) {
       backend.ready = false
       backend.issue = version
         ? `${definition.label} ${version} 低于最低版本 ${spec.minimumVersion}`
@@ -461,55 +466,24 @@ function inspectBackend(id, {
 
   const adapter = spec.runtimePackage
     ? inspectBackendRuntimePackage(id, { env })
-    : backend.ready || spec.inspectAdapterIndependently
-      ? inspectAdapter(spec, env, find)
-      : { ready: spec.integration !== 'adapter', source: spec.integration }
-  let packages = []
-  let packageSetReady = true
-  if (
-    definition.lifecycle?.installation?.verifyInstalledPackages
-    && (backend.ready || adapter.ready)
-  ) {
-    const npm = find(platform === 'win32' ? 'npm.cmd' : 'npm') || find('npm')
-    const installed = readGlobalPackages(npm)
-    packages = definition.lifecycle.installation.steps
-      .filter(step => step.kind === 'npm')
-      .map(step => {
-        const expected = packageIdentity(
-          clean(env[step.packageEnv]) || step.package,
-        )
-        const actualVersion = installed.packages[expected.name] || ''
-        return {
-          name: expected.name,
-          expectedVersion: expected.version,
-          version: actualVersion,
-          ready: !installed.known || (
-            Boolean(actualVersion)
-            && (!expected.version || actualVersion === expected.version)
-          ),
-        }
-      })
-    packageSetReady = packages.every(item => item.ready)
-  }
-  const packageIssue = packageSetReady
-    ? ''
-    : `缺少或版本不匹配的运行组件：${packages
-      .filter(item => !item.ready)
-      .map(item => item.name)
-      .join('、')}`
-  const issues = [backend.issue, adapter.issue, packageIssue].filter(Boolean)
+    : inspectAdapter(spec, env, find)
+  const issues = [backend.issue, adapter.issue].filter(Boolean)
+  // Installation and compatibility are separate: never reinstall a user's
+  // executable just because its version probe failed or it is too old.
+  backend.installed = Boolean(backend.path)
+    && !['managed', 'package'].includes(backend.source)
+  adapter.installed = Boolean(adapter.path) && adapter.source !== 'managed'
   return {
     id,
     label: definition.label,
     selected: id === selected,
-    ready: backend.ready && adapter.ready && packageSetReady,
+    ready: backend.ready && adapter.ready,
     backend,
     adapter,
-    packages,
     integration: spec.integration,
     configuration: id === 'acp'
       ? 'command-managed'
-      : automaticBailian ? 'automatic-bailian' : 'preserved',
+      : voiceReuse ? 'automatic-voice' : automaticConfiguration ? 'automatic-bailian' : 'preserved',
     authentication: 'backend-managed',
     issues,
     platform,
@@ -522,10 +496,6 @@ export function inspectBackendSetups({
   backend = '',
   find = command => findExecutable(command, { env, platform }),
   readVersion = command => defaultReadVersion(command, { env, platform }),
-  readGlobalPackages = command => defaultReadGlobalPackages(command, {
-    env,
-    platform,
-  }),
 } = {}) {
   const selected = clean(backend || env.AGENT_PROTOCOL).toLowerCase()
   const ids = backend ? [clean(backend).toLowerCase()] : backendNames()
@@ -537,7 +507,6 @@ export function inspectBackendSetups({
       platform,
       find,
       readVersion,
-      readGlobalPackages,
       selected,
     })),
   }
@@ -549,10 +518,6 @@ export async function inspectBackendSetupsAsync({
   backend = '',
   find = command => findExecutable(command, { env, platform }),
   readVersion = command => defaultReadVersionAsync(command, { env, platform }),
-  readGlobalPackages = command => defaultReadGlobalPackages(command, {
-    env,
-    platform,
-  }),
 } = {}) {
   const preliminary = inspectBackendSetups({
     env,
@@ -560,43 +525,30 @@ export async function inspectBackendSetupsAsync({
     backend,
     find,
     readVersion: () => '',
-    readGlobalPackages: () => ({ known: false, packages: {} }),
   })
   const commands = [...new Set(preliminary.backends
-    .filter(item => (
-      (item.id === 'opencode' && item.backend.source === 'installed')
-      || (
-        item.id !== 'opencode'
-        && Boolean(backendDefinition(item.id)?.setup?.minimumVersion)
-      )
-    ))
+    .filter(item => {
+      if (item.id === 'opencode') return item.backend.source === 'installed'
+      const setup = backendDefinition(item.id)?.setup
+      return Boolean(setup?.minimumVersion || setup?.voiceReuseMinimumVersion)
+    })
     .map(item => item.backend.path)
     .filter(Boolean))]
   const versions = new Map(await Promise.all(commands.map(async command => [
     command,
     await readVersion(command),
   ])))
-  const needsPackageInspection = preliminary.backends.some(item => (
-    backendDefinition(item.id)?.lifecycle?.installation?.verifyInstalledPackages
-    && (item.backend.ready || item.adapter.ready)
-  ))
-  const npm = needsPackageInspection
-    ? find(platform === 'win32' ? 'npm.cmd' : 'npm') || find('npm')
-    : ''
-  const installedPackages = needsPackageInspection
-    ? readGlobalPackages(npm)
-    : { known: false, packages: {} }
   return inspectBackendSetups({
     env,
     platform,
     backend,
     find,
     readVersion: command => versions.get(command) || '',
-    readGlobalPackages: () => installedPackages,
   })
 }
 
 function integrationText(item) {
+  if (item.integration === 'llm') return '内置 OpenAI-compatible Chat Completions'
   if (item.integration === 'msp') return '原生 Muse Session Protocol'
   if (item.integration === 'native') return '原生 ACP'
   if (item.integration === 'bridge') return '内置 ACP Bridge'
@@ -607,6 +559,7 @@ function integrationText(item) {
 
 function backendText(item) {
   if (!item.backend.ready) return item.backend.issue
+  if (item.backend.source === 'api') return 'API 配置完整'
   if (item.backend.source === 'managed') {
     return `启动时通过 npx 自动下载兼容版本（${item.backend.path}）`
   }
@@ -629,8 +582,12 @@ export function formatBackendSetup(report) {
       ? [
           backendText(item),
           integrationText(item),
-          item.configuration === 'automatic-bailian'
+          item.configuration === 'automatic-voice'
+            ? '自动复用当前语音 API Key 与后台模型'
+            : item.configuration === 'automatic-bailian'
             ? '自动配置百炼 API Key 与后台模型'
+            : item.configuration === 'api'
+              ? '无会话历史、无工具的纯文本 LLM'
             : item.configuration === 'preserved'
               ? '复用用户级配置'
               : '配置由 ACP Agent 管理',

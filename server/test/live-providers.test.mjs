@@ -3,10 +3,11 @@ import test from 'node:test'
 import { WebSocketServer } from 'ws'
 import { config } from '../src/core/config.mjs'
 import { RealtimeFrontend } from '../src/voice/realtime-provider.mjs'
-import { gptLiveProvider } from '../src/voice/providers/gpt-live.mjs'
+import { openaiRealtimeProvider } from '../src/voice/providers/openai-realtime.mjs'
+import { gptLive1Provider } from '../src/voice/providers/gpt-live-1.mjs'
 import { googleLiveProvider } from '../src/voice/providers/google-live.mjs'
 import { createGoogleLiveProtocol } from '../src/voice/providers/google-live-protocol.mjs'
-import { describeActiveRealtime } from '../src/voice/providers/registry.mjs'
+import { defaultRealtimeProviderRegistry, describeActiveRealtime, REALTIME_PROVIDERS } from '../src/voice/providers/registry.mjs'
 
 function withConfig(t, patch) {
   const previous = Object.fromEntries(
@@ -16,32 +17,56 @@ function withConfig(t, patch) {
   t.after(() => Object.assign(config, previous))
 }
 
-test('configures GPT-Live against the OpenAI Realtime WebSocket contract', t => {
+test('OpenAI Realtime keeps legacy names on Realtime, separate from the Live API', () => {
+  for (const name of ['openai-realtime', 'gpt-live', 'openai', 'gptlive', 'gpt-realtime']) {
+    assert.equal(defaultRealtimeProviderRegistry.resolve(name), openaiRealtimeProvider, name)
+    assert.equal(REALTIME_PROVIDERS[name], openaiRealtimeProvider, name)
+    const description = describeActiveRealtime(name)
+    assert.equal(description.provider, 'openai', name)
+    assert.equal(description.adapter, 'openai-realtime', name)
+    assert.equal(description.label, 'OpenAI', name)
+  }
+  assert.equal(defaultRealtimeProviderRegistry.resolve('GPT-Live'), openaiRealtimeProvider)
+  for (const name of ['gpt-live-1', 'gptlive1', 'openai-live']) {
+    assert.equal(defaultRealtimeProviderRegistry.resolve(name), gptLive1Provider, name)
+    assert.equal(REALTIME_PROVIDERS[name], gptLive1Provider, name)
+  }
+  const keys = defaultRealtimeProviderRegistry.list().map(provider => provider.key)
+  assert.equal(keys.filter(key => key === 'openai-realtime').length, 1)
+  assert.equal(keys.includes('gpt-live'), false)
+})
+
+test('configures OpenAI Realtime against its unchanged WebSocket contract', t => {
   withConfig(t, {
-    openaiApiKey: 'openai-test',
-    gptLiveRealtimeUrl: 'wss://api.openai.com/v1/realtime?region=test',
-    gptLiveModel: 'gpt-realtime-2.1',
-    gptLiveVoice: 'marin',
+    audioProvider: 'openai',
+    realtimeCredential: 'openai-test',
+    realtimeEndpoint: 'wss://api.openai.com/v1/realtime?region=test',
+    realtimeModel: 'gpt-realtime-2.1',
+    realtimeVoice: 'marin',
   })
 
-  assert.equal(gptLiveProvider.isConfigured(), true)
-  const url = new URL(gptLiveProvider.url())
+  assert.equal(openaiRealtimeProvider.isConfigured(), true)
+  const url = new URL(openaiRealtimeProvider.url())
   assert.equal(url.origin, 'wss://api.openai.com')
+  assert.equal(url.pathname, '/v1/realtime')
   assert.equal(url.searchParams.get('model'), 'gpt-realtime-2.1')
   assert.equal(url.searchParams.get('region'), 'test')
-  assert.deepEqual(gptLiveProvider.headers(), {
+  assert.deepEqual(openaiRealtimeProvider.headers(), {
     Authorization: 'Bearer openai-test',
   })
 
-  const session = gptLiveProvider.buildSession({
+  const session = openaiRealtimeProvider.buildSession({
     agentContext: {},
     sessionOptions: {},
   })
   assert.equal(session.type, 'realtime')
+  assert.ok(session.tools.length > 0)
+  assert.ok(session.tools.every(tool => tool.type === 'function' && tool.name))
+  assert.equal(session.delegation, undefined)
   assert.equal(session.audio.input.format.rate, 24000)
   assert.equal(session.audio.output.voice, 'marin')
   assert.equal(
-    describeActiveRealtime('gpt-live').modelCapabilities.functionCalling,
+    describeActiveRealtime('openai-realtime').modelCapabilities.functionCalling,
     true,
   )
 })
@@ -108,9 +133,10 @@ test('maps Google Live WebSocket messages into the shared realtime lifecycle', (
 
 test('connects to a Google Live mock service with setup and text input', async t => {
   withConfig(t, {
-    googleApiKey: 'google-test',
-    googleLiveModel: 'gemini-3.8-live',
-    googleLiveVoice: '',
+    audioProvider: 'google-live',
+    realtimeCredential: 'google-test',
+    realtimeModel: 'gemini-3.8-live',
+    realtimeVoice: '',
   })
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await new Promise(resolve => server.once('listening', resolve))
@@ -137,7 +163,7 @@ test('connects to a Google Live mock service with setup and text input', async t
   })
   const address = server.address()
   withConfig(t, {
-    googleLiveRealtimeUrl: `ws://127.0.0.1:${address.port}/ws`,
+    realtimeEndpoint: `ws://127.0.0.1:${address.port}/ws`,
   })
   const frontend = new RealtimeFrontend({
     provider: googleLiveProvider,
@@ -159,6 +185,58 @@ test('connects to a Google Live mock service with setup and text input', async t
   await frontend.sendUserText('你好')
   assert.ok(received.some(message => message.realtimeInput?.text === '你好'))
   assert.ok(events.some(event => event.type === 'response.audio.delta'))
+})
+
+function containsKey(value, key) {
+  if (!value || typeof value !== 'object') return false
+  return Object.hasOwn(value, key)
+    || Object.values(value).some(child => containsKey(child, key))
+}
+
+test('Google Live setup passes Gemini tool schema validation', async t => {
+  withConfig(t, {
+    audioProvider: 'google-live',
+    realtimeCredential: 'google-test',
+    realtimeModel: 'gemini-3.8-live',
+    realtimeVoice: '',
+  })
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  await new Promise(resolve => server.once('listening', resolve))
+  let setup = null
+
+  // Mirrors the live service: `parameters` only accepts Gemini's OpenAPI
+  // subset, and an unknown keyword closes the socket before setupComplete.
+  server.once('connection', socket => {
+    socket.once('message', raw => {
+      setup = JSON.parse(raw.toString()).setup
+      const declarations = (setup.tools || []).flatMap(tool => tool.functionDeclarations || [])
+      if (declarations.some(declaration => containsKey(declaration.parameters, 'additionalProperties'))) {
+        socket.close(1007, 'Invalid JSON payload received. Unknown name "additionalProperties"')
+        return
+      }
+      socket.send(JSON.stringify({ setupComplete: {} }))
+    })
+  })
+  withConfig(t, {
+    realtimeEndpoint: `ws://127.0.0.1:${server.address().port}/ws`,
+  })
+  const frontend = new RealtimeFrontend({
+    provider: googleLiveProvider,
+    agentContext: {},
+    onEvent: () => {},
+    responseStartTimeoutMs: 500,
+  })
+  t.after(async () => {
+    frontend.close()
+    await new Promise(resolve => server.close(resolve))
+  })
+
+  await frontend.connect()
+  assert.equal(frontend.ready, true)
+  const declarations = setup.tools.flatMap(tool => tool.functionDeclarations || [])
+  assert.ok(declarations.length > 0)
+  assert.ok(declarations.some(declaration => containsKey(declaration.parametersJsonSchema, 'additionalProperties')))
+  assert.ok(declarations.every(declaration => declaration.parameters === undefined))
 })
 
 test('Google Live waits for turnComplete and preserves interruption status', () => {

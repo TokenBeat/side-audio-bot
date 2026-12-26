@@ -19,17 +19,21 @@ import { gatewaySetupStatus } from '../../shared/gateway/setup.mjs'
 import {
   applySettingsEnvironment,
   hasRealtimeSettingsPatch,
+  mergeSettingsPatch,
   normalizeSettings,
   parseSettings,
+  realtimeSettingsConfiguration,
   updateSettingsContent,
+  validateBackendVoiceReuse,
 } from './settings-config.mjs'
 import { normalizeConversationSessionId } from '../../shared/conversation-session.mjs'
-import { migrateRealtimeFileEnvironment, mergeRealtimeEnvironment, realtimeSettingsProfileState, realtimeSettingsFromProfileState, realtimeSettingsValues } from '../../shared/realtime-provider-definitions.mjs'
+import { BUILTIN_REALTIME_MODEL_CATALOGS } from '../../shared/realtime-model-catalog.mjs'
+import { assertRealtimeFrontendModel } from '../../shared/realtime-provider-catalog.mjs'
+import { mergeRealtimeEnvironment, realtimeSettingsValues } from '../../shared/realtime-provider-definitions.mjs'
 
 export const SETTINGS_FILE = 'config.env'
 export const CLIENT_SETTINGS_FILE = 'settings.env'
 export const UI_STATE_FILE = 'ui-state.json'
-export const REALTIME_PROFILES_FILE = 'realtime-profiles.json'
 
 // Everything written here is user configuration, including credentials, so it
 // stays readable by its owner alone.
@@ -84,6 +88,7 @@ function writePrivateFile(path, content) {
  * @returns {{
  *   configDir: string, clientDir: string, path: string, clientSettingsPath: string, uiStatePath: string,
  *   load: () => object,
+ *   modelCatalogs: () => object,
  *   save: (settings: object) => object,
  *   status: () => { ready: boolean, provider: string|null, missing: object[] },
  *   ready: () => boolean,
@@ -105,7 +110,6 @@ export function createSettingsStore({
   const clientDirectory = resolve(clientDir)
   const settingsPath = resolve(directory, SETTINGS_FILE)
   const clientSettingsPath = resolve(clientDirectory, CLIENT_SETTINGS_FILE)
-  const realtimeProfilesPath = resolve(directory, REALTIME_PROFILES_FILE)
   const uiStatePath = resolve(clientDirectory, UI_STATE_FILE)
 
   // Reading must never create anything: the startup gate runs before a host
@@ -115,28 +119,18 @@ export function createSettingsStore({
     updateSettingsContent(readTextFile(settingsPath), {}, { scope: 'gateway' })
     + updateSettingsContent(readTextFile(clientSettingsPath), {}, { scope: 'client' })
   )
-  const load = () => {
-    const raw = readTextFile(realtimeProfilesPath)
-    let drafts = {}
-    if (raw) {
-      try {
-        const state = JSON.parse(raw)
-        if (!state || typeof state !== 'object' || !state.profiles || typeof state.profiles !== 'object') throw new Error()
-        drafts = realtimeSettingsFromProfileState(state)
-      } catch {
-        throw new Error('Invalid realtime-profiles.json; restore or correct the profile file before saving settings')
-      }
-    }
-    return parseSettings(readContent(), env, drafts)
-  }
+  const load = () => parseSettings(readContent(), env)
 
   // The same readiness the startup gate reads: stored values first, then the
   // live environment for slots the file leaves unset — mirroring how the
   // Gateway itself loads config.env.
-  const effectiveEnvironment = () => mergeRealtimeEnvironment(
+  const effectiveEnvironment = () => ({ ...mergeRealtimeEnvironment(
     env,
-    migrateRealtimeFileEnvironment(parseEnv(readTextFile(settingsPath))),
-  )
+    parseEnv(readTextFile(settingsPath)),
+  ), QWAUDIO_CONFIG_DIR: directory })
+  // Supported models ship with the application; local JSON cannot register
+  // models or change the protocol defaults used by this settings store.
+  const modelCatalogs = () => BUILTIN_REALTIME_MODEL_CATALOGS
 
   const loadUiState = () => {
     const content = readTextFile(uiStatePath)
@@ -166,15 +160,14 @@ export function createSettingsStore({
     clientDir: clientDirectory,
     path: settingsPath,
     clientSettingsPath,
-    realtimeProfilesPath,
     uiStatePath,
     load,
-    preview: settings => normalizeSettings({ ...load(), ...settings }),
+    modelCatalogs,
+    preview: settings => normalizeSettings(mergeSettingsPatch(load(), settings)),
 
     save(settings) {
-      // Keep provider drafts separate from the five active runtime variables.
       const realtimeChanged = hasRealtimeSettingsPatch(settings)
-      let nextSettings = normalizeSettings({ ...load(), ...settings })
+      let nextSettings = normalizeSettings(mergeSettingsPatch(load(), settings))
       for (const [path, root, scope] of [
         [settingsPath, directory, 'gateway'],
         [clientSettingsPath, clientDirectory, 'client'],
@@ -182,11 +175,13 @@ export function createSettingsStore({
         withFileTransaction(path, () => {
           const current = readTextFile(path)
           if (scope === 'gateway' && realtimeChanged) {
-            nextSettings = normalizeSettings({ ...load(), ...settings })
-            mkdirSync(root, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-            writePrivateFile(realtimeProfilesPath, JSON.stringify(realtimeSettingsProfileState(nextSettings), null, 2) + '\n')
+            nextSettings = normalizeSettings(mergeSettingsPatch(load(), settings))
+            assertRealtimeFrontendModel(realtimeSettingsConfiguration(nextSettings, modelCatalogs()).active)
           }
-          const next = updateSettingsContent(current, settings, { scope, realtimeDrafts: nextSettings })
+          if (scope === 'gateway' && settings.backendVoiceReuse) {
+            validateBackendVoiceReuse(nextSettings)
+          }
+          const next = updateSettingsContent(current, settings, { scope, effectiveSettings: nextSettings })
           if (next === current || (!current && !next.trim())) return
           mkdirSync(root, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
           writePrivateFile(path, next)

@@ -27,6 +27,12 @@ tells you:
 
 ## News
 
+- **2026-12-26 · [v2.3.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.3.0)**
+  🖥️ [Skydive](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.md) brings voice control to the macOS desktop app. Control apps, annotate the screen, and change instructions mid-task. 🎙️ New voice frontends include Gemini 4 Live and Doubao Seed Realtime 1.0 (audio only).
+- **2026-12-06 · [v2.2.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.2.0)**
+  🎙️ Adds GPT Live and Qwen Audio 3.1 Live, connecting native task delegation to backend Agents; 🚘 adds a four-zone interaction simulator to the smart cockpit example; 🎵 adds a [music assistant example](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/music-assistant/README.md).
+- **2026-11-10 · [v2.1.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.1.0)**
+  🎙️ Adds Qwen Audio 3.1 Realtime and unified frontend configuration; 🧩 supports updating running tasks and continuing completed work; 🎭 adds a runnable [dual-connection digital-human example](https://github.com/QwenAudio/qwen-audio-agent/tree/main/examples/digital-human) with replaceable rendering services; 📷 adds photo capture to WebUI.
 - **2026-09-23 · [v2.0.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v2.0.0)**
   🏗️ Rebuilt the orchestration runtime with a unified client protocol and ACP / A2A backend integration; 🎙️ expanded [voice and video model support](#voice-frontends); 🧠 enhanced frontend tools, memory, and knowledge libraries; 💬 added a desktop conversation panel and remote mobile access; 🧩 added [customer service, smart cockpit, digital human, and other examples](#examples-and-scenario-expansion); 📄 published the [technical report](https://arxiv.org/pdf/2609.25195).
 - **2026-08-20 · [v1.11.0](https://github.com/QwenAudio/qwen-audio-agent/releases/tag/v1.11.0)**
@@ -103,15 +109,21 @@ tasks. They integrate independently and can be combined as needed.
 
 | Voice frontend | Deployment | Setup | Features |
 | --- | --- | --- | --- |
-| [Qwen Audio 3.0 Realtime](docs/voice-frontends/qwen-audio-realtime.md) | Cloud | Bailian API Key | Duplex voice, tool calling |
-| [GPT-Live / OpenAI Realtime](docs/voice-frontends/gpt-live.md) | Cloud | OpenAI API Key | — |
+| [Qwen Audio 3.0/3.1 Realtime](docs/voice-frontends/qwen-audio-realtime.md) | Cloud | Bailian API Key | Duplex voice, tool calling |
+| [Qwen Audio 3.1 Live](docs/voice-frontends/qwen-audio-live.md) | Cloud | Bailian API Key + workspace-specific endpoint | Full-duplex voice, native task delegation (Client mode) |
+| [GPT Realtime](docs/voice-frontends/openai-realtime.md) / [GPT Live](docs/voice-frontends/gpt-live-1.md) | Cloud | OpenAI API Key | Realtime function tools; Live full-duplex voice with delegated tools |
 | [Google Gemini Live](docs/voice-frontends/google-live.md) | Cloud | Google API Key | Live video input |
 | [Qwen3.5-Omni Realtime](docs/voice-frontends/qwen-omni-realtime.md) | Cloud | Bailian API Key | Live video input |
 | [Qwen3.8 Omni Flash Realtime](docs/voice-frontends/qwen-omni-realtime.md) | Cloud | Bailian API Key + workspace-specific endpoint | Live video input |
-| [Doubao Seeduplex 3.0 Realtime](docs/configuration/frontend.md#choose-a-service) | Cloud | Volcengine Speech API Key | — |
-| [StepAudio 3 Realtime](docs/voice-frontends/stepfun.md) | Cloud | StepFun API Key | — |
-| [Hugging Face Speech-to-Speech](docs/voice-frontends/speech-to-speech.md) | Local | Start the service and set its URL | Configurable STT / LLM / TTS |
+| [Seeduplex 3.0 Realtime](docs/configuration/frontend.md#volcengine) | Cloud | Volcengine Speech API Key | Full-duplex voice, tool calling |
+| [Seed Realtime 1.0](docs/configuration/frontend.md#volcengine) | Cloud | Volcengine Speech API Key | Tool calling; currently integrated for audio input only |
+| [StepAudio 3 Realtime](docs/voice-frontends/stepfun.md) | Cloud | StepFun API Key | Full-duplex voice, tool calling |
+| [Speech-to-Speech](docs/voice-frontends/speech-to-speech.md) | Self-hosted | Start the service and set its URL | Service-managed STT / LLM / TTS |
 | [MiniCPM-o 4.5](docs/voice-frontends/minicpm-o.md) | Local or cloud | Compatible service URL | Live video input, no tool calling |
+
+Frontend connections share the same provider, model, API Key, service URL, and
+voice settings. Supported models and protocol parameters are maintained by the
+framework; see [frontend configuration](docs/configuration/frontend.md).
 
 To connect another voice service, implement the
 [Realtime Provider interface](docs/voice-frontends/custom-provider.md) without
@@ -122,6 +134,8 @@ changing the Gateway's core voice-session or backend-task logic.
 | Backend Agent | Integration | Setup | Rating |
 | --- | --- | --- | --- |
 | None | N/A | Frontend-only mode, no backend config needed | ★★★★★ |
+| Bare LLM | Built-in Chat Completions | OpenAI-compatible API key, URL, and model | Experimental |
+| [Skydive](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.md) | Built into the macOS desktop app | Qwen Audio Realtime + a vision model API key | — |
 | Qwen Code | Native ACP | One-click install, user config required | ★★★★★ |
 | OpenCode | Native ACP | One-click install + Bailian config | ★★★★★ |
 | OpenClaw | Built-in ACP bridge | One-click install + Bailian config | ★★★★★ |
@@ -143,6 +157,16 @@ For detailed configuration and capability boundaries, see the
 [backend Agent documentation](docs/backends/overview.md) and
 [configuration guide](docs/configuration.md).
 
+### Control your Mac by voice
+
+Use the embedded Gateway in the macOS desktop app. Choose **Qwen Audio Realtime** as the voice frontend, select **Skydive** under **Settings → Backend Agent**, configure your vision model, and grant Microphone, Screen Recording, and Accessibility permissions.
+
+Try “Open the browser and search for Nanjing University.” You can change your mind mid-task with “Search for Southeast University instead.” When the results appear, say “Highlight the link to the official website.” The highlight leaves the page unchanged.
+
+During a task, press `⌘⇧Esc` to stop and exit Skydive.
+
+> Skydive is off by default. When enabled, it can send screenshots of your primary display and recent transcripts to the configured vision service, even during casual conversation. Move sensitive content off the screen first.
+
 ## Installation
 
 Requires Node.js 22.22.2+ or 24.15.0+, npm 10+. One-click install (recommended):
@@ -163,9 +187,9 @@ qwenaudio config
 ```
 
 ```dotenv
-DASHSCOPE_API_KEY=your-key
-# Voice frontend model: optional, defaults to Qwen Audio 3.0 Realtime Plus
-QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.0-realtime-plus
+QWEN_AUDIO_REALTIME_API_KEY=your-key
+# Voice frontend model: optional, defaults to Qwen Audio 3.1 Realtime Plus
+QWEN_AUDIO_REALTIME_MODEL=qwen-audio-3.1-realtime-plus
 # Backend Agent: optional, leave empty or set to none for frontend-only mode
 AGENT_PROTOCOL=openclaw
 # Backend model: optional; explicit values use standard ACP, empty reuses Agent config
@@ -179,6 +203,9 @@ Quota and billing rules are subject to the current official Bailian documentatio
 
 > The example above uses the default DashScope voice frontend. See
 > [Voice Frontends](#voice-frontends) for other cloud and self-hosted options.
+
+Backend credentials remain in the Agent's own configuration. For managed Bailian setup,
+see [backend configuration](docs/configuration/backend.md).
 
 With a visual-capable Realtime frontend, WebUI can explicitly stream bounded
 camera frames alongside live audio. See [Realtime frontend configuration](docs/configuration/frontend.md).
@@ -245,7 +272,7 @@ to be invited.
 
 | WeChat Group | Personal | Personal |
 | :---: | :---: | :---: |
-| <img src="docs/wechat-group-qr.png" width="240" alt="WeChat group QR code"> | <img src="docs/wechat-contact-qr.png" width="240" alt="Li Xu personal WeChat QR code"> | <img src="docs/wechat-pigeon-dan-qr.png" width="240" alt="Pigeon.Dan personal WeChat QR code"> |
+| <img src="docs/wechat-group-qr.png" height="345" alt="WeChat group QR code"> | <img src="docs/wechat-contact-qr.png" height="345" alt="Li Xu personal WeChat QR code"> | <img src="docs/wechat-pigeon-dan-qr.png" height="345" alt="Pigeon.Dan personal WeChat QR code"> |
 
 ## Contributing and Security
 

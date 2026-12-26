@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { PACKAGE_VERSION } from '../src/core/package-version.mjs'
 import {
   McpWebSearchProvider,
 } from '../src/frontend/retrieval/providers/mcp.mjs'
@@ -87,6 +88,39 @@ test('projects structured MCP search output behind the Web Search port', async (
   assert.equal(calls.at(-1)[0], 'close')
 })
 
+for (const queryField of ['query', 'q', 'search_query']) {
+  test(`preserves required ${queryField} when an MCP schema also offers objective and search_queries`, async () => {
+    const calls = []
+    const provider = new McpWebSearchProvider({
+      url: 'https://search.example/mcp',
+      clientFactory: () => fakeClient({
+        tools: [{
+          name: 'web_search',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              [queryField]: { type: 'string' },
+              objective: { type: 'string' },
+              search_queries: { type: 'array', items: { type: 'string' } },
+              limit: { type: 'integer' },
+            },
+            required: [queryField],
+          },
+        }],
+        result: { structuredContent: {
+          results: [{ title: 'Facts', url: 'https://example.com/facts' }],
+        }, content: [] },
+      }, calls),
+      transportFactory: () => ({}),
+    })
+
+    await provider.search('latest facts', { limit: 3 })
+    assert.deepEqual(calls.find(call => call[0] === 'callTool')[1].arguments, {
+      [queryField]: 'latest facts', limit: 3,
+    })
+  })
+}
+
 test('accepts text MCP results only when they contain source links', async () => {
   const provider = new McpWebSearchProvider({
     url: 'http://localhost:8765/mcp',
@@ -146,6 +180,197 @@ test('projects the Bailian Web Search MCP pages response', async () => {
       source: 'Example Site',
     }],
   })
+})
+
+test('projects SpecStream search_web sources and sends the key and fast tier', async () => {
+  const calls = []
+  const transports = []
+  const provider = createWebSearchProvider({
+    webSearchProvider: 'specstream',
+    webSearchMcpUrl: 'https://api.specstream.ai/mcp',
+    webSearchMcpToken: 'specstream-key',
+    webSearchMcpTool: 'search_web',
+  }, {
+    clientFactory: () => fakeClient({
+      tools: [{
+        name: 'search_web',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            q: { type: 'string' },
+            num: { type: 'integer' },
+            speed: { type: 'string' },
+            passages: { type: 'boolean' },
+          },
+        },
+      }],
+      result: {
+        structuredContent: {
+          query: 'latest facts',
+          kind: 'list',
+          answer: null,
+          rows: [],
+          sources: [{
+            url: 'https://example.com/page',
+            title: 'Example',
+            site: 'example.com',
+            snippet: 'Current facts.',
+            cited: false,
+            read_at: '2026-11-26T07:12:47+00:00',
+          }],
+          took_ms: 812,
+        },
+        content: [{ type: 'text', text: '{"sources":[]}' }],
+      },
+    }, calls),
+    transportFactory: (url, options) => {
+      transports.push({ url, options })
+      return {}
+    },
+  })
+
+  assert.equal(provider.describe().key, 'specstream-mcp')
+  assert.equal(provider.isConfigured(), true)
+  const result = await provider.search('latest facts', { limit: 3 })
+
+  assert.equal(transports[0].url.href, 'https://api.specstream.ai/mcp')
+  assert.equal(
+    transports[0].options.requestInit.headers.authorization,
+    'Bearer specstream-key',
+  )
+  // Only the declared fields are sent: q, num and the fast tier.
+  assert.deepEqual(calls.find(call => call[0] === 'callTool')[1], {
+    name: 'search_web',
+    arguments: { q: 'latest facts', num: 3, speed: 'fast' },
+  })
+  assert.deepEqual(result, {
+    results: [{
+      title: 'Example',
+      url: 'https://example.com/page',
+      snippet: 'Current facts.',
+      source: 'example.com',
+    }],
+  })
+})
+
+test('the SpecStream preset stays off until SPECSTREAM_API_KEY is set', async () => {
+  const calls = []
+  const provider = createWebSearchProvider({
+    webSearchProvider: 'specstream',
+    webSearchMcpUrl: 'https://api.specstream.ai/mcp',
+    webSearchMcpToken: '',
+    webSearchMcpTool: 'search_web',
+  }, {
+    clientFactory: () => fakeClient({ tools: [], result: {} }, calls),
+    transportFactory: () => ({}),
+  })
+
+  assert.equal(provider.isConfigured(), false)
+  await assert.rejects(
+    provider.search('latest facts'),
+    error => error.code === 'search_not_configured',
+  )
+  assert.deepEqual(calls, [])
+})
+
+test('projects the keyless Keenable Web Search MCP JSON response', async () => {
+  const calls = []
+  const transports = []
+  const provider = createWebSearchProvider({
+    webSearchProvider: 'keenable',
+    webSearchMcpUrl: 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+    webSearchMcpToken: '',
+    webSearchMcpTool: 'search_web_pages',
+  }, {
+    clientFactory: () => fakeClient({
+      tools: [{
+        name: 'search_web_pages',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            max_results: { type: 'integer' },
+            snippet_max_length: { type: 'integer' },
+            output_format: { type: 'string', enum: ['text', 'json'] },
+          },
+        },
+      }],
+      result: {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            query: 'latest facts',
+            results: [{
+              title: 'Example',
+              url: 'https://example.com/page',
+              description: '',
+              snippet: 'Current facts.',
+              published_at: '2026-10-01T00:00:00Z',
+              acquired_at: '2026-10-02T00:00:00Z',
+            }],
+          }),
+        }],
+      },
+    }, calls),
+    transportFactory: (url, options) => {
+      transports.push({ url, options })
+      return {}
+    },
+  })
+
+  assert.equal(provider.isConfigured(), true)
+  const result = await provider.search('latest facts', { limit: 3 })
+
+  assert.equal(
+    transports[0].url.href,
+    'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+  )
+  // Keyless: the shared User-Agent is the only header, so no Authorization and
+  // no credentials saved for another MCP service reach Keenable.
+  assert.deepEqual(transports[0].options.requestInit.headers, {
+    'User-Agent': `qwen-audio-agent/${PACKAGE_VERSION}`,
+  })
+  assert.deepEqual(calls.find(call => call[0] === 'callTool')[1], {
+    name: 'search_web_pages',
+    arguments: {
+      query: 'latest facts',
+      max_results: 3,
+      output_format: 'json',
+      snippet_max_length: 1200,
+    },
+  })
+  assert.deepEqual(result, {
+    results: [{
+      title: 'Example',
+      url: 'https://example.com/page',
+      snippet: 'Current facts.',
+      publishedAt: '2026-10-01T00:00:00Z',
+    }],
+  })
+})
+
+test('sends preset tool arguments only when the tool declares them', async () => {
+  const calls = []
+  const provider = new McpWebSearchProvider({
+    url: 'https://search.example/mcp',
+    toolArguments: { output_format: 'json', query: 'override' },
+    clientFactory: () => fakeClient({
+      tools: [{
+        name: 'web_search',
+        inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+      }],
+      result: { structuredContent: {
+        results: [{ title: 'Facts', url: 'https://example.com/facts' }],
+      }, content: [] },
+    }, calls),
+    transportFactory: () => ({}),
+  })
+
+  await provider.search('facts')
+  assert.deepEqual(
+    calls.find(call => call[0] === 'callTool')[1].arguments,
+    { query: 'facts' },
+  )
 })
 
 test('fails closed for missing tools, sources, and insecure token transport', async () => {
@@ -216,6 +441,14 @@ test('factory selects only configured built-in search adapters', () => {
     webSearchMcpToken: '',
     webSearchMcpTool: 'bailian_web_search',
   }).isConfigured(), false)
+  const keenable = createWebSearchProvider({
+    webSearchProvider: 'keenable',
+    webSearchMcpUrl: 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+    webSearchMcpToken: '',
+    webSearchMcpTool: 'search_web_pages',
+  })
+  assert.equal(keenable.describe().key, 'keenable-mcp')
+  assert.equal(keenable.isConfigured(), true)
   assert.throws(
     () => createWebSearchProvider({ webSearchProvider: 'unknown' }),
     /不支持的 Web Search Provider/,

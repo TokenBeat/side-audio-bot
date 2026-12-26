@@ -19,8 +19,11 @@ import VideoCallPanel from './composer/VideoCallPanel.jsx'
 import { desktopClientTools } from './desktop/client-tools.js'
 import TaskArtifacts from './TaskArtifacts.jsx'
 import PermissionActions from './PermissionActions.jsx'
+import TaskInputRequest from './TaskInputRequest.jsx'
 import DesktopFluidOrb from './desktop/DesktopFluidOrb.jsx'
-import DesktopSpriteOrb from './desktop/DesktopSpriteOrb.jsx'
+import DesktopSpriteOrb, { useDesktopSpriteSkin } from './desktop/DesktopSpriteOrb.jsx'
+import DesktopComputerModeButton from './desktop/DesktopComputerModeButton.jsx'
+import DesktopComputerUsePreviewButton from './desktop/DesktopComputerUsePreviewButton.jsx'
 import DesktopBloubOrb from './DesktopBloubOrb.jsx'
 import { useBloubAppearance } from './use-bloub-appearance.js'
 import KnowledgeLibraryPanel from './KnowledgeLibraryPanel.jsx'
@@ -32,11 +35,14 @@ import {
   isBuiltinOrbSkin,
 } from '../../shared/orb-skin-catalog.mjs'
 import { supportsComposerInput } from '../../shared/client-input-capabilities.mjs'
+import { compactRealtimeModelLabel } from '../../shared/realtime-models/profile.mjs'
 import { resultLabel } from './presentation.js'
 import { setRuntimeLanguage, syncDocumentLanguage, t } from './i18n.js'
 import {
+  removeAutoDismissedTask,
   removeDeliveredTask,
   removeTaskInPhase,
+  taskCanAutoDismiss,
   taskDeliverySettled,
   taskDetail,
   taskNeedsPresentation,
@@ -98,7 +104,6 @@ const initialDesktopSurfaceMode = (
 const activeClientType = gatewayClientType(desktopOrbMode ? 'desktop' : 'web')
 const activeClientInstanceId = gatewayClientInstanceId()
 const compactVoiceControl = desktopOrbMode || activeClientType === 'mobile'
-const composerEnabled = supportsComposerInput(activeClientType)
 const MODEL_INPUT_MODE_ORDER = ['text', 'image', 'video', 'audio']
 const MODEL_INPUT_MODE_LABELS = {
   text: 'Text',
@@ -241,6 +246,8 @@ export default function App() {
   const [activity, setActivity] = useState(t('正在检查后台 Agent'))
   const [frontend, setFrontend] = useState({ label: 'Realtime Agent' })
   const [modelStatus, setModelStatus] = useState(() => realtimeModelStatus())
+  const composerEnabled = supportsComposerInput(activeClientType)
+    && (modelStatus.metadataStatus !== 'current' || modelStatus.modelInputModes.includes('text'))
   const videoCallSupported = !compactVoiceControl
     && modelStatus.modelInputModes.includes('video')
     && modelStatus.transportInputModes.includes('video')
@@ -266,7 +273,12 @@ export default function App() {
   const [orbDragging, setOrbDragging] = useState(false)
   const [orbDragDirection, setOrbDragDirection] = useState('')
   const [spriteAnimationCues, setSpriteAnimationCues] = useState([])
-  const [spriteOrbFailed, setSpriteOrbFailed] = useState(false)
+  const spriteSkin = useDesktopSpriteSkin(desktopOrbMode && !isBuiltinOrbSkin(orbSkinId) ? orbSkinId : null)
+  const activeOrbSkin = spriteSkin?.failed ? 'fluid' : orbSkinId
+  const spriteColor = spriteSkin?.color || null
+  useEffect(() => {
+    if (spriteSkin) window.qwenAudioAgentDesktop?.setComputerUseSkinColor?.(spriteSkin.skin, spriteSkin.color)
+  }, [spriteSkin])
   const [desktopPresence, setDesktopPresence] = useState({ state: 'active', reason: '' })
   const desktopLifecycle = desktopPresence.state
   const setDesktopLifecycle = useCallback((state, reason) => {
@@ -285,17 +297,20 @@ export default function App() {
   const agentTurnIds = useRef(new Set())
   const taskDismissTimers = useRef(new Map())
   const messagesRef = useRef(null)
+  const taskToFocus = useRef(null)
   const stickToBottom = useRef(true)
   const orbDrag = useRef(null)
   const spriteAnimationCueId = useRef(0)
   const runtimeReadyAnnounced = useRef(false)
   const previousTasksActive = useRef(false)
+  const [computerWorking, setComputerWorking] = useState(false)
   const workSettledAtRef = useRef(Date.now())
   const autoHideStateRef = useRef(null)
   const autoHideRequestedDeadlineRef = useRef(0)
   const lastWakeAtRef = useRef(0)
   const previousDesktopLifecycle = useRef('active')
   const gatewayCommandsRef = useRef(null)
+  const pendingTaskCommands = useRef(new Set())
   const sessionIdRef = useRef(sessionId)
   sessionIdRef.current = sessionId
   const spriteAnimationCue = spriteAnimationCues[0] || null
@@ -309,7 +324,6 @@ export default function App() {
         current,
         settings,
       ))
-      if (settings.orbSkin) setSpriteOrbFailed(false)
       if (settings.language) {
         setRuntimeLanguage(settings.language)
         setLanguageRevision(value => value + 1)
@@ -339,6 +353,11 @@ export default function App() {
     }
   }, [noteInteraction])
 
+  const openTaskPanel = useCallback(taskId => {
+    taskToFocus.current = taskId
+    void changeDesktopSurface('panel')
+  }, [changeDesktopSurface])
+
   const triggerSpriteAnimation = useCallback((eventName, { priority = false } = {}) => {
     // bloub-bot 是内置皮肤但自带彩蛋动画（唤醒孵化/悬停爆开），同样要放行。
     if (!desktopOrbMode) return
@@ -359,7 +378,9 @@ export default function App() {
   }, [])
 
   const respondToPermission = useCallback(async (taskId, permission, decision) => {
-    if (!permission?.id || permission.submitting) return
+    const commandKey = `permission:${permission?.id}`
+    if (!permission?.id || permission.submitting || pendingTaskCommands.current.has(commandKey)) return
+    pendingTaskCommands.current.add(commandKey)
     setAgentTasks(items => upsertTask(
       items,
       taskId,
@@ -373,20 +394,21 @@ export default function App() {
       }),
     ))
     try {
-      await gatewayCommandsRef.current?.respondPermission(permission.id, decision)
+      await gatewayCommandsRef.current.respondPermission(permission.id, decision)
     } catch (error) {
       if (['permission_not_found', 'task_not_found'].includes(error.code)) {
         setAgentTasks(items => upsertTask(
           items,
           taskId,
-          task => ({ ...task, authorization: null }),
+          task => task.authorization?.id === permission.id
+            ? { ...task, authorization: null } : task,
         ))
         return
       }
       setAgentTasks(items => upsertTask(
         items,
         taskId,
-        task => ({
+        task => task.authorization?.id !== permission.id ? task : ({
           ...task,
           authorization: task.authorization
             ? {
@@ -397,17 +419,45 @@ export default function App() {
             : null,
         }),
       ))
+    } finally {
+      pendingTaskCommands.current.delete(commandKey)
     }
   }, [])
 
-  const cancelDesktopTask = useCallback(async task => {
-    if (task?.phase !== 'scheduled' || !task.id) return
+  const respondToTaskInput = useCallback(async (taskId, request, response) => {
+    const commandKey = `input:${request?.id}`
+    if (!request?.id || request.submitting || pendingTaskCommands.current.has(commandKey)) return
+    pendingTaskCommands.current.add(commandKey)
+    const updateRequest = patch => setAgentTasks(items => upsertTask(items, taskId,
+      task => task.inputRequest?.id === request.id
+        ? { ...task, inputRequest: { ...task.inputRequest, ...patch } } : task))
+    updateRequest({ submitting: true, error: null })
+    try {
+      await gatewayCommandsRef.current.respondToInput(taskId, request.id, response)
+    } catch (error) {
+      if (['input_not_found', 'task_not_found'].includes(error.code)) {
+        setAgentTasks(items => upsertTask(items, taskId, task => (
+          task.inputRequest?.id === request.id ? { ...task, inputRequest: null } : task
+        )))
+      } else {
+        updateRequest({ submitting: false, error: t('没有提交成功：{message}', { message: error.message }) })
+      }
+    } finally {
+      pendingTaskCommands.current.delete(commandKey)
+    }
+  }, [])
+
+  const cancelAgentTask = useCallback(async task => {
+    const commandKey = `cancel:${task?.id}`
+    if (!task?.id || !['scheduled', 'queued', 'running', 'delegated', 'finalizing'].includes(task.phase)
+      || pendingTaskCommands.current.has(commandKey)) return
     const cancelTask = gatewayCommandsRef.current?.cancelTask
     if (typeof cancelTask !== 'function') return
+    pendingTaskCommands.current.add(commandKey)
     setAgentTasks(items => upsertTask(
       items,
       task.id,
-      current => ({ ...current, phase: 'cancelling' }),
+      current => ({ ...current, phase: 'cancelling', cancelError: null }),
     ))
     try {
       const cancelled = await cancelTask(task.id)
@@ -418,14 +468,16 @@ export default function App() {
         current => taskView(cancelled, current),
         taskView(cancelled),
       ))
-    } catch {
+    } catch (error) {
       setAgentTasks(items => upsertTask(
         items,
         task.id,
         current => current.phase === 'cancelling'
-          ? { ...current, phase: 'scheduled' }
+          ? { ...current, phase: task.phase, cancelError: t('取消失败：{message}', { message: error.message }) }
           : current,
       ))
+    } finally {
+      pendingTaskCommands.current.delete(commandKey)
     }
   }, [])
 
@@ -437,6 +489,16 @@ export default function App() {
 
   useLayoutEffect(() => {
     const container = messagesRef.current
+    if (desktopSurfaceMode === 'panel' && taskToFocus.current && container) {
+      const target = container.querySelector(`[data-task-id="${CSS.escape(taskToFocus.current)}"]`)
+      taskToFocus.current = null
+      if (target) {
+        stickToBottom.current = false
+        target.scrollIntoView({ block: 'center' })
+        target.focus({ preventScroll: true })
+        return
+      }
+    }
     if (container && stickToBottom.current) {
       container.scrollTop = container.scrollHeight
     }
@@ -577,7 +639,7 @@ export default function App() {
         const known = new Set(items.map(task => task.id))
         const reconciled = items.flatMap(task => {
           const current = byId.get(task.id)
-          if (current && taskDeliverySettled(current)) return []
+          if (current && (taskDeliverySettled(current) || taskCanAutoDismiss(current))) return []
           if (current) return [taskView(current, task)]
           if (task.phase !== 'disconnected') return [task]
           return [{
@@ -765,10 +827,14 @@ export default function App() {
     if (
       event.type === 'task.permission.requested'
       || event.type === 'task.permission.resolved'
+      || event.type === 'task.input.requested'
+      || event.type === 'task.input.resolved'
     ) {
       const task = event.task
       if (event.type === 'task.permission.requested') {
         setActivity(t('等待你的确认'))
+      } else if (event.type === 'task.input.requested') {
+        setActivity(t('等待你的回答'))
       } else {
         setActivity(t('正在继续处理'))
       }
@@ -783,7 +849,7 @@ export default function App() {
       const completed = event.task
       if (completed.turnId) agentTurnIds.current.delete(completed.turnId)
       if (!completed.turnId || completed.turnId === currentTurnId.current) {
-        setActivity(t('正在准备回复'))
+        setActivity(completed.notificationStatus === 'none' ? t('处理完成') : t('正在准备回复'))
       }
       setAgentTasks(items => upsertTask(
         items,
@@ -791,6 +857,17 @@ export default function App() {
         task => taskView(completed, task),
         taskView(completed),
       ))
+      clearTimeout(taskDismissTimers.current.get(completed.id))
+      taskDismissTimers.current.delete(completed.id)
+      if (taskCanAutoDismiss(completed)) {
+        taskDismissTimers.current.set(completed.id, setTimeout(() => {
+          // A resumed task, a newer completion or a late artifact must survive
+          // an older status card's timer. Never acknowledge playback here.
+          setAgentTasks(items => removeAutoDismissedTask(items, completed))
+          setActivity(current => current === t('处理完成') ? t('待命') : current)
+          taskDismissTimers.current.delete(completed.id)
+        }, 3000))
+      }
     }
     if (event.type === 'task.notification.delivered') {
       const delivered = event.task
@@ -920,7 +997,15 @@ export default function App() {
     realtime: desktopRealtimeRuntime(voice.connectionState),
     backend: desktopBackendRuntime(backend),
   })
-  const desktopHasWorkingTasks = desktopOrbMode && desktopTasksWorking(agentTasks)
+  useEffect(() => {
+    if (!desktopOrbMode) return undefined
+    return window.qwenAudioAgentDesktop?.onComputerActivity?.(working => {
+      if (!working) workSettledAtRef.current = Date.now()
+      setComputerWorking(working)
+    })
+  }, [])
+
+  const desktopHasWorkingTasks = desktopOrbMode && (computerWorking || desktopTasksWorking(agentTasks))
   // 统一视觉状态仲裁：生命周期 → 异常 → 对话态 → 后台态。
   // 后台工作态仅在桌面悬浮球展示；等待授权由播报和任务卡片承载，
   // 不占用 Agent 动画状态。WebUI 也由任务卡片承载同类信息。
@@ -998,7 +1083,7 @@ export default function App() {
     ? frontendLabel(voice.ownership.holder)
     : ''
 
-  const workSettled = desktopWorkSettled({
+  const workSettled = !computerWorking && desktopWorkSettled({
     tasks: agentTasks,
     voiceState: voice.visualState || voice.state,
   })
@@ -1123,9 +1208,7 @@ export default function App() {
     return () => clearInterval(timer)
   }, [autoHideSeconds, setDesktopLifecycle])
 
-  const modelLabel = (modelStatus.label || t('模型信息不可用'))
-    .replace(/\s+Realtime\b/gi, '')
-    .trim()
+  const modelLabel = compactRealtimeModelLabel(modelStatus.label || t('模型信息不可用'))
 
   const resetSession = () => {
     setVideoCallOpen(false)
@@ -1162,6 +1245,27 @@ export default function App() {
     setVoiceEnabled(false)
     setActivity(t('待命'))
   }
+
+  // Shared by the mic buttons and the global voice-toggle shortcut: the same
+  // state machine as a manual click (mute / enable / waiting-for-voice).
+  const toggleVoice = () => {
+    if (voiceEnabled || waitingForVoice) {
+      disableVoice()
+      return
+    }
+    enableVoice()
+  }
+  const toggleVoiceRef = useRef(toggleVoice)
+  toggleVoiceRef.current = toggleVoice
+
+  // Global voice on/off shortcut (registered in the main process): run the
+  // shared toggle through a ref so the subscription never goes stale.
+  useEffect(() => {
+    if (!desktopOrbMode) return undefined
+    return window.qwenAudioAgentDesktop?.onMicToggle?.(() => {
+      toggleVoiceRef.current()
+    })
+  }, [])
 
   const sendComposerInput = parts => {
     // Sending is a browser user gesture, so it is also the earliest reliable
@@ -1219,8 +1323,9 @@ export default function App() {
   if (desktopOrbMode && desktopSurfaceMode === 'orb') {
     return <main className={`desktop-gallery-shell${
       desktopCards.length && !desktopTasksCollapsed ? ' has-task-cards' : ''
-    }${desktopTaskLayout.placement === 'above' ? ' tasks-above' : ''}`}
-    style={{ '--desktop-orb-offset-x': `${desktopTaskLayout.orbOffsetX}px` }}>
+    }${desktopTaskLayout.placement === 'above' ? ' tasks-above' : ''}${desktopTaskLayout.previewInset > 0 ? ' has-computer-use-preview' : ''}`}
+    data-orb-skin={activeOrbSkin}
+    style={{ '--desktop-orb-offset-x': `${desktopTaskLayout.orbOffsetX}px`, '--orb-skin-color': spriteColor }}>
       <div className="desktop-orb-anchor">
         <section
         className={desktopOrbClassName({
@@ -1259,21 +1364,20 @@ export default function App() {
                 expression={bloubAppearance.expression}
               />
             )
-          : isBuiltinOrbSkin(orbSkinId) || spriteOrbFailed
+          : isBuiltinOrbSkin(activeOrbSkin)
           ? (
               <DesktopFluidOrb
-                style={isBuiltinOrbSkin(orbSkinId) ? orbSkinId : 'fluid'}
+                style={activeOrbSkin}
               />
             )
           : (
               <DesktopSpriteOrb
-                skin={orbSkinId}
+                assets={spriteSkin?.assets}
                 state={orbVisualState}
                 baseWorking={desktopHasWorkingTasks}
                 dragDirection={orbDragDirection}
                 cue={spriteAnimationCue}
                 onCueComplete={completeSpriteAnimationCue}
-                onError={() => setSpriteOrbFailed(true)}
               />
             )}
         <nav
@@ -1285,11 +1389,7 @@ export default function App() {
             className={!voiceEnabled ? 'active' : ''}
             onClick={event => {
               event.stopPropagation()
-              if (voiceEnabled || waitingForVoice) {
-                disableVoice()
-                return
-              }
-              enableVoice()
+              toggleVoice()
             }}
             aria-label={
               voiceEnabled
@@ -1314,6 +1414,7 @@ export default function App() {
           >
             <OrbControlIcon type="conversation" />
           </button>
+          <DesktopComputerModeButton />
           <button
             onClick={event => {
               event.stopPropagation()
@@ -1334,6 +1435,7 @@ export default function App() {
           >
             <OrbControlIcon type="tasks" collapsed={desktopTasksCollapsed} />
           </button>}
+          <DesktopComputerUsePreviewButton />
           <button
             className="danger"
             onClick={event => {
@@ -1348,6 +1450,8 @@ export default function App() {
         </nav>
         </section>
       </div>
+      {desktopTaskLayout.previewInset > 0 && <div className="desktop-computer-use-dock"
+        style={{ height: desktopTaskLayout.previewInset }} aria-hidden="true" />}
       {desktopCards.length > 0 && !desktopTasksCollapsed && <section
         className="desktop-task-stack"
         aria-label={t('后台任务')}
@@ -1356,8 +1460,9 @@ export default function App() {
         {desktopCards.map(task => {
           const detail = taskDetail(task)
           const title = task.delegation?.title || task.objective || taskLabel(task)
-          const scheduled = task.phase === 'scheduled'
-          const progress = ['completed', 'failed', 'cancelled'].includes(task.phase)
+          const awaitingPermission = task.authorization?.status === 'pending' && task.phase !== 'cancelling'
+          const awaitingInput = task.inputRequest?.status === 'pending' && task.phase !== 'cancelling'
+          const progress = awaitingPermission || awaitingInput || ['completed', 'failed', 'cancelled', 'cancelling'].includes(task.phase)
             ? taskLabel(task)
             : detail && detail !== title ? detail : taskLabel(task)
           const plan = task.activity?.findLast(item => item.kind === 'plan')
@@ -1366,24 +1471,26 @@ export default function App() {
             : plan?.total > 0 ? plan.completed / plan.total : null
           return <article
             key={task.id}
-            className={`desktop-task-card ${task.phase}`}
+            data-task-id={task.id}
+            className={`desktop-task-card ${task.phase}${
+              awaitingPermission || awaitingInput ? ' awaiting-input' : ''
+            }`}
             title={detail}
           >
-            <strong>{title}</strong>
+            <strong>{awaitingPermission || awaitingInput ? detail : title}</strong>
             <span className="desktop-task-state">
               <i aria-hidden="true" />
               <small>{progress}</small>
             </span>
-            {scheduled && <button
-              className="desktop-task-cancel"
+            {awaitingPermission && <PermissionActions
+              authorization={task.authorization}
+              onRespond={decision => respondToPermission(task.id, task.authorization, decision)}
+            />}
+            {!awaitingPermission && awaitingInput && <button
+              className="desktop-task-answer"
               type="button"
-              aria-label={t(task.kind === 'reminder' ? '取消提醒' : '取消计划')}
-              title={t(task.kind === 'reminder' ? '取消提醒' : '取消计划')}
-              onClick={event => {
-                event.stopPropagation()
-                void cancelDesktopTask(task)
-              }}
-            >×</button>}
+              onClick={() => openTaskPanel(task.id)}
+            >{t('回答问题')}</button>}
             <span
               className={`desktop-task-progress${progressRatio == null ? '' : ' determinate'}`}
               style={progressRatio == null ? undefined : {
@@ -1399,9 +1506,12 @@ export default function App() {
 
   const renderTask = agentTask => <aside
     key={`task:${agentTask.id}`}
+    data-task-id={agentTask.id}
+    tabIndex={-1}
     className={`agent-task ${agentTask.phase}${
       taskHasArtifacts(agentTask) ? ' has-artifacts' : ''
-    }${agentTask.authorization?.status === 'pending' ? ' awaiting-permission' : ''}`}
+    }${agentTask.authorization?.status === 'pending' ? ' awaiting-permission' : ''}${
+      agentTask.inputRequest?.status === 'pending' ? ' awaiting-input' : ''}`}
   >
     <span className="task-spinner" aria-hidden="true" />
     <div>
@@ -1410,14 +1520,26 @@ export default function App() {
       <TaskArtifacts artifacts={agentTask.artifacts} />
     </div>
     {!['failed', 'disconnected'].includes(agentTask.phase) && <div className="task-controls">
-      {agentTask.authorization?.status === 'pending' && <PermissionActions
+      {agentTask.authorization?.status === 'pending' && agentTask.phase !== 'cancelling' && <PermissionActions
         authorization={agentTask.authorization}
         onRespond={decision => respondToPermission(
           agentTask.id, agentTask.authorization, decision,
         )}
       />}
+      {['scheduled', 'queued', 'running', 'delegated', 'finalizing'].includes(agentTask.phase) && <button
+        className="task-cancel"
+        type="button"
+        onClick={() => void cancelAgentTask(agentTask)}
+      >{t(agentTask.phase === 'scheduled'
+          ? agentTask.kind === 'reminder' ? '取消提醒' : '取消计划'
+          : '取消任务')}</button>}
       <time>{desktopTaskElapsedSeconds(agentTask, taskClock)}s</time>
     </div>}
+    {agentTask.inputRequest?.status === 'pending' && agentTask.phase !== 'cancelling' && <TaskInputRequest
+      key={agentTask.inputRequest.id}
+      request={agentTask.inputRequest}
+      onRespond={response => respondToTaskInput(agentTask.id, agentTask.inputRequest, response)}
+    />}
   </aside>
 
   const renderMessage = message => <article
@@ -1437,10 +1559,14 @@ export default function App() {
   </article>
 
   return <main className={`app${
-    desktopOrbMode ? ' desktop-conversation-panel' : ''
-  }`}>
+    desktopOrbMode ? ' desktop-conversation-panel desktop-light-surface' : ''
+  }`} data-orb-skin={desktopOrbMode ? activeOrbSkin : undefined}
+    style={desktopOrbMode ? { '--orb-skin-color': spriteColor } : undefined}>
     <header>
-      <div className="brand"><span>V</span><div>qwen-audio-agent<small>REALTIME VOICE · LIVE</small></div></div>
+      <div className="brand">
+        {desktopOrbMode ? <span className="desktop-orb-mark" aria-hidden="true" /> : <span>V</span>}
+        <div>{desktopOrbMode ? 'Qwen Audio Agent' : 'qwen-audio-agent'}<small>REALTIME VOICE · LIVE</small></div>
+      </div>
       <a
         className="backend"
         href={backend.url || undefined}
@@ -1489,11 +1615,7 @@ export default function App() {
         aria-label={voiceControlLabel}
         title={compactVoiceControl ? voiceControlLabel : undefined}
         onClick={() => {
-          if (voiceEnabled || waitingForVoice) {
-            disableVoice()
-            return
-          }
-          enableVoice()
+          toggleVoice()
         }}
       >
         {compactVoiceControl
@@ -1508,6 +1630,7 @@ export default function App() {
           setVideoCallOpen(value => !value)
         }}
       >{videoCallOpen ? t('关闭视频') : t('开启视频')}</button>}
+      {desktopOrbMode && <DesktopComputerUsePreviewButton showOrb={() => changeDesktopSurface('orb')} />}
       {desktopOrbMode && <button
         className="ghost desktop-panel-collapse"
         onClick={() => void changeDesktopSurface('orb')}

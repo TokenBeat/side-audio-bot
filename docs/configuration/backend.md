@@ -1,6 +1,6 @@
 # Common Backend Settings
 
-First make the Agent work through its native interface, then connect it to the Gateway. It uses the Agent's native configuration as its starting point. Model, tool, MCP, Skill, and authentication reuse depends on backend capabilities; see the specific integration guide.
+When connecting a backend with its own credentials, sign in through its native interface first. Model, tool, MCP, Skill, and authentication reuse depends on backend capabilities. See the specific integration guide for details.
 
 ## Select a Backend
 
@@ -13,6 +13,12 @@ QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
 ```
 
 See [Backend Agents](../backends/overview.md) for names and requirements. Leave the selection empty or use `none` to disable the backend while keeping chat and enabled frontend tools.
+
+In desktop setup, selecting a backend marked “Reuses [provider] by default” uses the current voice service’s API key and selects its default text model. Choose “Install and use” if the backend is missing. DashScope, OpenAI, Google, and StepFun use `qwen3.7-plus`, `gpt-5-mini`, `gemini-3.5-flash-lite`, and `step-3.5-flash` by default.
+
+Reuse depends on the backend’s supported model APIs and the key’s model access. For backends marked “Sign-in or authentication required,” open “Configure manually.” OpenCode’s “Use another provider” action opens its terminal login. You can also enter a model, API URL, and key for the built-in LLM in Settings.
+
+A configured generic ACP Agent checks its advertised provider interfaces before trying reuse. CodeBuddy requires an existing `CODEBUDDY_API_KEY` for session authentication and uses the current voice service’s key for model requests.
 
 For one run, use `qwenaudio gateway --backend qwen`. After changing persistent settings, [restart the actual Gateway](../operations/gateway.md#applying-configuration-changes).
 
@@ -29,6 +35,20 @@ Complete authentication and model setup through the backend's own interface. Des
 
 The generic `acp` entry has no installer. Set `ACP_COMMAND` and `ACP_ARGS` yourself. See [Backend-Specific Settings](../backends/configuration.md).
 
+### Bare LLM Backend
+
+Use the built-in `llm` backend to pair the voice frontend with an OpenAI-compatible text model. Each Task sends one stateless request containing only an optional system prompt and its current instruction. It does not forward tool schemas, conversation history, workspace, or Gateway metadata.
+
+```dotenv
+AGENT_PROTOCOL=llm
+QWEN_AUDIO_AGENT_BACKEND_MODEL=qwen3.7-plus
+QWEN_AUDIO_AGENT_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+QWEN_AUDIO_AGENT_LLM_API_KEY=your-key
+# QWEN_AUDIO_AGENT_LLM_SYSTEM_PROMPT=Answer the user's question directly.
+```
+
+When the dedicated key is empty, the backend tries `DASHSCOPE_API_KEY` and then `OPENAI_API_KEY`. When the base URL is empty, it tries `OPENAI_BASE_URL`, then `DASHSCOPE_BASE_URL`, and finally selects the OpenAI or DashScope default from the available credential. The backend supports Task cancellation, but not function calling, permission requests, follow-up input, native workspace tools, or cross-Task history. It remains a lightweight LLM adapter rather than a full Agent replacement.
+
 ## Model Selection
 
 For ACP backends supporting standard model configuration, when `QWEN_AUDIO_AGENT_BACKEND_MODEL` is empty:
@@ -38,9 +58,9 @@ For ACP backends supporting standard model configuration, when `QWEN_AUDIO_AGENT
 
 An explicit value uses only standard ACP `configOptions` with `category: model` and `session/set_config_option`. Use a model ID offered by the backend. Unsupported overrides, failed settings, or unconfirmed results fail explicitly rather than silently falling back.
 
-DeepSeek Harness uses a separate startup model setting; see [DeepSeek](../backends/configuration.md#deepseek).
+DeepSeek also uses standard ACP model configuration; an empty setting preserves its ACP profile configuration. See [DeepSeek](../backends/configuration.md#deepseek).
 
-Overrides apply to coordinator, new, and restored project Sessions. Non-ACP adapters implement their own declared capability; Muse Code uses MSP `modelId`, not ACP.
+Overrides apply to coordinator, new, and restored project Sessions. Non-ACP adapters implement their own declared capability; Muse Code uses MSP `modelId`, while the bare LLM passes the value directly as the Chat Completions `model`.
 
 ### Managed OpenCode / OpenClaw Setup
 

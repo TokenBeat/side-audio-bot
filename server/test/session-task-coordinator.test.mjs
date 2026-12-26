@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createDeliveryHarness, flush, startTask } from './helpers/task-session-harness.mjs'
 import { createTaskAnnouncementRuntime } from '../src/voice/announcement/task-announcement-runtime.mjs'
+import { TaskManager } from '../src/task/task-manager.mjs'
 
 function harness(t, options) {
   const h = createDeliveryHarness(options)
@@ -23,6 +24,27 @@ function input(run, id = 'input_1') {
   } })
 }
 
+test('native delivery retains UI task events without duplicate Realtime permission or result announcements', async t => {
+  const h = harness(t)
+  h.state.nativeTaskDelivery = true
+  const run = await startTask(h)
+  permission(run)
+  input(run)
+  h.coordinator.announcePendingPermissions()
+  h.coordinator.announcePendingInputs()
+  await flush()
+  assert.equal(h.coordinator.hasPendingPermission(), true)
+  assert.equal(h.coordinator.hasPendingInput(), true)
+  assert.ok(h.events.some(event => event.type === 'task.permission.requested'))
+  assert.equal(h.injectCalls.length, 0)
+  assert.deepEqual(h.order, [])
+  run.complete({ content: 'verified result' })
+  await h.taskManager.wait(run.task.id)
+  await flush()
+  assert.equal(h.injectCalls.length, 0)
+  assert.ok(h.events.some(event => event.type === 'task.completed'))
+})
+
 test('permission delivery exposes the tool first, deduplicates, then resolves through the same Task', async t => {
   const h = harness(t)
   const run = await startTask(h)
@@ -37,8 +59,9 @@ test('permission delivery exposes the tool first, deduplicates, then resolves th
   assert.equal(call.context.authorizationId, 'auth_1')
   assert.match(call.context.turnId, /^gateway_/u)
   assert.match(call.text, /allowed_decisions=task,always,reject/u)
+  assert.doesNotMatch(call.text, /response_guidance=/u)
   assert.equal(call.options.contextTiming, 'immediate')
-  assert.ok(call.options.instructions)
+  assert.match(call.options.instructions, /是否同意授权/u)
   assert.equal(call.options.shouldRespond(), true)
   run.emit({ type: 'backend.permission.resolved', permission: { id: 'auth_1', status: 'approved' } })
   assert.equal(h.coordinator.hasPendingPermission(), false)
@@ -68,6 +91,7 @@ test('explicit input requests retry after a busy turn, stay correlated and resol
   assert.equal(call.context.taskId, run.task.id)
   assert.equal(call.context.inputRequestId, 'input_1')
   assert.match(call.text, /"required":true/u)
+  assert.match(call.options.instructions, /update_agent_task/u)
   run.emit({ type: 'backend.input.resolved', input: { id: 'input_1', status: 'accepted', mode: 'form' } })
   assert.equal(h.coordinator.hasPendingInput(), false)
   assert.equal(call.options.shouldRespond(), false)
@@ -88,7 +112,7 @@ test('ordinary backend prose cannot synthesize an input request or permission', 
 })
 
 test('owner/session filtering applies before projection, permission exposure and input delivery', async t => {
-  const h = harness(t)
+  const h = harness(t, { taskManager: new TaskManager({ maxConcurrent: 2 }) })
   const foreign = await startTask(h, { ownerId: 'other' })
   const otherSession = await startTask(h, { sessionId: 'other-session' })
   permission(foreign)
@@ -264,7 +288,7 @@ test('output-disabled sessions leave results claimable and never cancel accepted
   run.complete({ content: 'after disconnection' })
   await h.taskManager.wait(run.task.id)
   assert.equal(h.taskManager.get(run.task.id).notificationStatus, 'pending')
-  const next = harness(t, { taskManager: h.taskManager, sessionId: 'new-session' })
+  const next = harness(t, { taskManager: h.taskManager })
   next.state.outputEnabled = false
   next.coordinator.claimPendingNotifications()
   await flush()
@@ -272,7 +296,102 @@ test('output-disabled sessions leave results claimable and never cancel accepted
   next.state.outputEnabled = true
   next.coordinator.claimPendingNotifications()
   await flush()
-  assert.equal(next.injectCalls.length, 1, 'restoration may claim the same owner’s older-session result')
+  assert.equal(next.injectCalls.length, 1, 'reconnecting to the same session restores its result')
+})
+
+test('unconfirmable result notifications stay pending without suppressing Task projection or lookup', async t => {
+  const h = harness(t)
+  h.state.notificationDeliverySupported = false
+  const claim = h.taskManager.claimNotifications.bind(h.taskManager)
+  let claims = 0
+  h.taskManager.claimNotifications = options => { claims++; return claim(options) }
+  const run = await startTask(h)
+  run.complete({ content: 'available from the Task record' })
+  await h.taskManager.wait(run.task.id)
+  h.coordinator.claimPendingNotifications()
+  h.coordinator.claimPendingNotifications([run.task.id], { includeOtherSessions: true })
+  await flush()
+
+  const task = h.taskManager.get(run.task.id)
+  assert.equal(task.status, 'completed')
+  assert.equal(task.result, 'available from the Task record')
+  assert.equal(task.notificationStatus, 'pending')
+  assert.ok(h.events.some(event => event.type === 'task.completed' && event.task.id === task.id))
+  assert.ok(h.taskManager.list({ ownerId: h.ownerId, sessionId: h.sessionId })
+    .some(item => item.id === task.id && item.result === task.result))
+  assert.equal(claims, 0)
+  assert.equal(h.injectCalls.length, 0)
+  assert.equal(h.announcements.pending.size, 0)
+  assert.equal(h.announcements.activeBatch, null)
+  assert.equal(h.announcements.acknowledgementTimer, null)
+  assert.equal(h.announcements.retryTimer, null)
+  assert.equal(h.announcements.leaseRenewTimer, null)
+  // The durable Task exists above; the optional conversation projection is
+  // still made when a capable presentation claims its notification.
+  assert.equal(h.records.length, 0)
+
+  h.state.notificationDeliverySupported = true
+  h.coordinator.claimPendingNotifications()
+  await flush()
+  assert.equal(claims, 1)
+  assert.equal(h.injectCalls.length, 1)
+  assert.equal(h.records.length, 1)
+  assert.equal(h.taskManager.get(task.id).notificationStatus, 'delivering')
+  h.announcements.confirmMany([task.id])
+  assert.equal(h.taskManager.get(task.id).notificationStatus, 'delivered')
+})
+
+test('unconfirmable failed-task notifications remain queryable without retries', async t => {
+  const h = harness(t)
+  h.state.notificationDeliverySupported = false
+  const task = h.taskManager.create({
+    ownerId: h.ownerId, sessionId: h.sessionId, objective: 'fails once',
+    runner: async () => { throw new Error('backend unavailable') },
+  })
+  await h.taskManager.wait(task.id)
+  h.coordinator.claimPendingNotifications([task.id])
+  await flush()
+  assert.equal(h.taskManager.get(task.id).status, 'failed')
+  assert.match(h.taskManager.get(task.id).error, /backend unavailable/u)
+  assert.equal(h.taskManager.get(task.id).notificationStatus, 'pending')
+  assert.ok(h.events.some(event => event.type === 'task.failed' && event.task.id === task.id))
+  assert.equal(h.injectCalls.length, 0)
+  assert.equal(h.announcements.activeBatch, null)
+  assert.equal(h.announcements.retryTimer, null)
+  assert.equal(h.announcements.leaseRenewTimer, null)
+})
+
+test('an unconfirmable result does not wake a sleeping client', async t => {
+  const h = harness(t)
+  h.state.notificationDeliverySupported = false
+  const run = await startTask(h)
+  h.state.sleeping = true
+  run.complete({ content: 'await a capable client' })
+  await h.taskManager.wait(run.task.id)
+  await flush()
+  assert.equal(h.state.sleeping, true)
+  assert.equal(h.order.includes('wake'), false)
+  assert.equal(h.injectCalls.length, 0)
+  assert.equal(h.taskManager.get(run.task.id).notificationStatus, 'pending')
+  assert.ok(h.events.some(event => event.type === 'task.completed' && event.task.id === run.task.id))
+})
+
+test('notification delivery capability does not disable permission, requested input or cancellation', async t => {
+  const h = harness(t)
+  h.state.notificationDeliverySupported = false
+  const run = await startTask(h)
+  permission(run)
+  input(run)
+  await flush()
+  assert.deepEqual(h.injectCalls.map(call => call.origin), ['permission', 'backend-input'])
+  assert.equal(h.coordinator.hasPendingPermission(), true)
+  assert.equal(h.coordinator.hasPendingInput(), true)
+  await h.taskManager.cancel(run.task.id)
+  await h.taskManager.wait(run.task.id)
+  await flush()
+  assert.equal(h.taskManager.get(run.task.id).status, 'cancelled')
+  assert.ok(h.events.some(event => event.type === 'task.cancelled' && event.task.id === run.task.id))
+  assert.equal(h.injectCalls.length, 2)
 })
 
 test('explicit cancellation clears queued progress and never announces a completion', async t => {
@@ -323,4 +442,42 @@ test('user Task kinds share result delivery while system jobs stay outside the f
   await flush()
   assert.equal(h.injectCalls.length, 3)
   assert.equal(h.events.length, count)
+})
+
+test('default notification claims exclude other sessions even with an explicit task ID', async t => {
+  const a = harness(t, { sessionId: 'call-A' })
+  const run = await startTask(a)
+  a.coordinator.close()
+  run.complete({ content: 'private result for A' })
+  await a.taskManager.wait(run.task.id)
+  const b = harness(t, { taskManager: a.taskManager, sessionId: 'call-B' })
+  b.coordinator.claimPendingNotifications()
+  b.coordinator.claimPendingNotifications([run.task.id])
+  await flush()
+  assert.equal(b.injectCalls.length, 0)
+  assert.equal(b.records.length, 0)
+  assert.equal(a.taskManager.get(run.task.id).notificationStatus, 'pending')
+  const resumed = harness(t, { taskManager: a.taskManager, sessionId: 'call-A' })
+  resumed.coordinator.claimPendingNotifications()
+  await flush()
+  assert.equal(resumed.injectCalls.length, 1)
+  assert.match(resumed.injectCalls[0].text, /private result for A/u)
+})
+
+test('explicit cross-session opt-in still enforces owner isolation', async t => {
+  const a = harness(t, { sessionId: 'call-A' })
+  const run = await startTask(a)
+  a.coordinator.close()
+  run.complete({ content: 'result for the same recipient' })
+  await a.taskManager.wait(run.task.id)
+  const foreign = harness(t, { taskManager: a.taskManager, ownerId: 'other-owner', sessionId: 'call-B' })
+  foreign.coordinator.claimPendingNotifications(undefined, { includeOtherSessions: true })
+  await flush()
+  assert.equal(foreign.injectCalls.length, 0)
+  assert.equal(a.taskManager.get(run.task.id).notificationStatus, 'pending')
+  const b = harness(t, { taskManager: a.taskManager, sessionId: 'call-B' })
+  b.coordinator.claimPendingNotifications(undefined, { includeOtherSessions: true })
+  await flush()
+  assert.equal(b.injectCalls.length, 1)
+  assert.match(b.injectCalls[0].text, /result for the same recipient/u)
 })

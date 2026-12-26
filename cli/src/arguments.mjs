@@ -53,7 +53,9 @@ function cleanOrigin(value, label) {
     throw new Error(`无效的${label}：${value}`)
   }
   if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error(`${label}只支持 http 或 https`)
+    // label 允许带前导空格（如 ' Gateway URL'）以适配「无效的${label}」的中英
+    // 混排间距；以此为开头的消息需先去掉，避免句子以前导空格开头。
+    throw new Error(`${label.trim()}只支持 http 或 https`)
   }
   return url.origin
 }
@@ -456,7 +458,7 @@ export function helpText() {
     '  --backend-permission-mode MODE  native（默认）或 full（最高权限）',
     '  --backend-url URL      后台 Server 地址',
     '  --backend-agent ID     指定协调 Agent',
-    '  --lan                  监听局域网并自动发布 ws://局域网IP:端口',
+    '  --lan                  在局域网提供 HTTPS/WSS，使用 gateway pair 生成配对码',
     '  --webrtc               额外开启 WebRTC，保留 WSS；先 npm install -g qwen-audio-agent-webrtc',
     '                         用于 gateway run/install；也可设置 QWAUDIO_WEBRTC_ENABLED=1',
     '  --tailnet              通过系统 Tailscale Serve 发布到私有 Tailnet',
@@ -480,6 +482,7 @@ export function helpText() {
     '  --audio-mode MODE      Linux / Windows 使用 half（默认）或 full',
     '  --takeover             显式接管同一用户的现有活动客户端（仅 TUI）',
     '  --no-open              WebUI 只打印地址，不打开浏览器',
+    '  -v, --version          显示版本',
     '  -h, --help             显示帮助',
     '',
     'TUI 按键：',

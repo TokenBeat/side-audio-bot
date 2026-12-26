@@ -29,6 +29,9 @@ The following requirements apply to **CLI / source installations**: Node.js ^22.
 or >=26.0.0, and npm 10+. The source repository includes `.nvmrc` and `.node-version`;
 with nvm, run `nvm use`.
 
+On Windows, use Node 24.16.0 or later within the 24.x line: 24.15.0 has a
+[native TCP crash fixed in 24.16.0](https://github.com/nodejs/node/issues/63620).
+
 Install the stable release:
 
 ```bash
@@ -98,6 +101,6 @@ for overrides and storage details.
 ## Obtain a DashScope API Key
 
 1. Open the [Bailian API Key page](https://bailian.console.aliyun.com/?tab=model#/api-key), sign in, and create a key.
-2. Enter it in Desktop settings or as `DASHSCOPE_API_KEY` in `config.env`.
+2. Enter it in Desktop settings or as `QWEN_AUDIO_REALTIME_API_KEY` in `config.env`.
 
 See the [official free-quota guide](https://help.aliyun.com/zh/model-studio/new-free-quota) for eligibility and conditions. Check available quota and billing settings before use. Do not expose keys or commit configuration files.

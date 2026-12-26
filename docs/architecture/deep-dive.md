@@ -43,7 +43,7 @@ final ASR
       Task accepted
           │ response returns to Realtime immediately
           ▼
-      owner FIFO queue
+      bounded owner queue
           │
           ▼
       configured BackendPort
@@ -56,8 +56,13 @@ final ASR
 ```
 
 `spawn_thinking` never waits for the requested work. The user can continue
-speaking while multiple Task items are queued. For each owner, only one Task
-item is sent into the configured BackendPort at a time.
+speaking while work runs. Task admission defaults to one active slot globally and one
+per owner; later requests queue while those slots are occupied. A directly executed task
+retains its slot while awaiting input or permission. After an ACP coordinating turn dispatches
+independent work, it releases both its admission slot and coordinator lease while the child
+Sessions run. Those Sessions are not counted against the task-admission limits. Replies and
+targeted updates continue existing work; new work never implicitly cancels it. ACP uses one
+coordinator Session regardless of the configured admission limits.
 
 ## 3. Realtime boundary
 
@@ -66,7 +71,7 @@ tool calls alone do not require backend execution. Tools have two prompt-ownersh
 
 | Contract | Tools |
 | --- | --- |
-| Core contract | `spawn_thinking`, `get_agent_task_status`, `cancel_agent_task`, `respond_permission`, `respond_agent_input`, `get_current_time` |
+| Core contract | `spawn_thinking`, `update_agent_task`, `get_agent_task_status`, `cancel_agent_task`, `respond_permission`, `get_current_time` |
 | Optional capabilities | `memory`, `web_search`, `fetch_url`, `knowledge`, `recall`, `notes`, `schedule_reminder`, `enter_sleep`; dynamic MCP tools are also configuration-dependent |
 
 The fixed `config/frontend-agent/PROMPT.md` may name only core-contract tools.
@@ -85,14 +90,22 @@ Core versus optional is a prompt-maintenance convention, not a runtime classific
 the core-tool allowlist lives only in boundary tests. The registry stores tool definitions
 and optional, effective runtime policies such as capability requirements, result-size
 limits, and repeat handling. Tools need no group or execution-mode label. An unconfigured
-backend hides `spawn_thinking`; confirmation tools are exposed only for real pending
-requests. Even core-contract tools cannot be called when unavailable. Tests check the
-fixed prompt, tool references, and capability switches to keep new optional features
+backend hides `spawn_thinking` and `update_agent_task`; `respond_permission` is exposed
+only for real pending permission requests. Even core-contract tools cannot be called
+when unavailable. Tests check the fixed prompt, tool references, and capability switches to keep new optional features
 out of core rules.
 
 The Gateway exposes `respond_permission` for pending backend permissions.
 The model answers the permission request; the Gateway resolves the request
 and its associated Task before forwarding the decision.
+
+`update_agent_task` forwards a user's instruction to existing work. When an input
+request is pending, the same tool answers it; an optional `input_request_id` binds
+the exact request. Confirmation, refusal, and changed requirements remain natural
+language in `instruction`; the backend interprets the reply in the original context.
+The Gateway does not classify keywords or treat an omitted decision as approval.
+Otherwise, updating work depends on the backend's steering support. `cancel_agent_task` stops the whole
+task. The client Gateway protocol retains its separate `task.input.respond` command.
 
 `memory` maintains two ordinary Markdown documents through one flat interface. Each call is one
 atomic `read`, `append`, or `replace` operation. `replace` locates a unique source fragment, and
@@ -173,17 +186,18 @@ enable its associated tool, and is not persisted into conversation history.
 The `objective` passed to `spawn_thinking` is a conservative interpretation of
 the user's request, not an execution plan. It must resolve references such as
 “continue that page” into one self-contained instruction before submission.
-That instruction is the only model-visible task text sent to the backend; the
-verbatim ASR is not appended as a second task description. The backend Agent
-does not receive the frontend persona, durable memory, or recent chat history.
-Execution-relevant facts must be resolved into the instruction instead of
-forwarding those documents.
+That instruction remains the execution request; verbatim ASR is not appended as a
+second task description. The runtime may supplement it with up to 2,000 characters of
+new user/assistant dialogue. Delivered dialogue is tracked per coordinator Session so
+later turns do not repeatedly append the same history. The dialogue is reference context,
+not new work. Tool calls, tool results, raw backend output, frontend persona, and durable
+memory are not copied into this context. No new frontend tool is introduced.
 
 A backend turn may return a result or ask for information, a choice,
 confirmation, or clarification required to continue. The frontend presents
-that need naturally. When the user answers, it calls `spawn_thinking` again as
-a continuation of the same work instead of predicting or simulating the next
-backend action. This rule does not depend on the wording of a particular case.
+that need naturally. When the user answers, it calls `update_agent_task` with
+the same task ID instead of predicting or simulating the next backend action.
+This rule does not depend on the wording of a particular case.
 
 The Gateway automatically carries current-turn attachments as native protocol
 parts, never as a model-visible JSON manifest. Only work that explicitly
@@ -193,33 +207,45 @@ and routing remain structured Gateway/BackendPort data and are not placed in
 the backend Agent's instruction. The working directory and user time zone are
 not repeated in every prompt; protocol or backend runtime context owns them.
 
-## 4. Fixed Backend Agent Session
+## 4. Persistent Backend Agent Sessions
 
 The coordination Session here belongs to the ACP backend integration, not the framework's Orchestration Runtime.
 The runtime manages work through `BackendPort`; A2A and custom backends need not use the same Session structure.
 
-The ACP adapter owns one persistent coordinator Session identity per owner and
-backend:
+The ACP adapter maintains one persistent coordinator Session per owner and backend.
+A FIFO queue serializes its request, update, and result-summary turns. The lease covers
+only the coordinator turn, not independent project execution. The Gateway records the
+native ACP Session ID and restores it when needed; project Session continuations use their
+recorded working directories. History remains owned by the backend.
 
-```text
-qwen-audio-agent:<owner>:backend
-```
+Updates use recorded execution targets rather than whichever Session happens to be idle.
+For independent work, every update goes through the coordinator, which selects the original
+project Session via `session_send`; the adapter then steers or continues that Session.
+Only a successful target submission confirms delivery, not the coordinator's reply text.
+Directly executed work can continue after completion when its original context remains
+available. Completed framework-owned ACP delegation can also continue: the runtime passes opaque
+backend context, and the adapter restores the original coordinator and validates its project bindings
+before side effects. ACP's private continuation contains `version: 1`, the original coordinator
+`token`, and `projects` entries with `sessionId`, `directory`, and `title` (an empty array for direct
+work). A delegated continuation turn allows `session_send` only to those bound projects, forbids
+`session_start`, and must actually submit to a target to succeed. Durable project bindings are
+separate from this turn's executions, so unchanged sibling projects are not rerun. Older ACP contexts
+without this versioned binding fail explicitly, without guessing or migration; native delegations
+without a reliable targeted continuation entry point provide no continuation context. A busy
+coordinator queues the next turn instead of steering another task.
 
-The Gateway stores the native ACP Session ID behind that stable key and calls
-`session/resume` on later turns. Project delegation likewise resumes the
-selected native Session in its recorded working directory, so voice-originated
-work remains in the backend's own Session history rather than a Gateway copy.
+Task-admission limits do not create additional coordinator Sessions or cap the number of
+independent project Sessions. Separate Sessions do not isolate working directories, files,
+or external resources.
 
-Voice browser session IDs and Task IDs never change that identity. A new voice
-conversation therefore continues using the same backend Agent context.
-
-Both the Gateway queue and the ACP adapter serialize writes. This double guard
-prevents concurrent messages from racing inside one backend Session.
-
-The backend Agent owns its execution strategy. qwen-audio-agent supplies one
-self-contained natural task instruction and current-turn native attachments;
-it does not forward frontend history or preferences, prescribe task-state
-JSON, or instruct the backend Agent how to use backend-specific capabilities.
+The persistent coordinator routes execution and synthesizes results. It uses a project Session for
+work with a distinct goal that benefits from sustained, independent execution. Brief operations,
+clarification, and result synthesis stay in the coordinator Session. Related follow-ups continue in
+the original project Session rather than creating another; the user does not need to request a
+separate Session. It may dispatch several independent tasks in one turn, then ends the turn without
+waiting, polling, or repeating delegated work locally. Backends without delegation handle the request directly.
+The backend receives natural instructions, bounded dialogue context, and native attachments;
+it is not required to emit task-state JSON.
 
 ## 5. Task state
 
@@ -297,22 +323,24 @@ established only after the Session tool creates or continues the target work
 and returns run and Session identifiers validated by the adapter. It is not
 established by a model-authored field. ACP faithfully carries the tool call,
 tool result, and turn termination; the adapter publishes the validated
-correlation to the TaskManager, which moves the original Task to `delegated`
-and releases both the backend Agent serialization lock and the Task scheduler
-lane. Other voice requests can therefore use the coordinator while the target
-Session runs.
+correlation to the TaskManager, which moves the original Task to `delegated`.
+Once the coordinating turn ends, the adapter releases its coordinator lease and marks
+the delegation as yielding task admission. The TaskManager releases that admission slot
+without completing the Task, allowing later requests to reach the same coordinator while
+project Sessions run. Other adapters retain their normal admission behavior unless they
+explicitly yield it.
 
-The coordinator may naturally end its ACP turn after the tool succeeds, but
-that text neither controls task state nor acts as a completion signal.
+After successful dispatch or continuation, the coordinator ends its ACP turn without waiting
+for the delegated work. Its text neither controls task state nor acts as a completion signal.
 Correlation IDs, the target Session, and lifecycle stay in the Gateway Task
 registry and adapter runtime; the model never has to echo them.
 
 The adapter independently keeps the Task lifecycle and event subscription
-alive. Only the matching ACP target prompt completion correlated to the
-delegation ID can advance the Task. The adapter then briefly reacquires the
-backend Agent lock and sends the verified result, including its native
-ContentBlocks, back for a final natural answer. A busy target, an empty result,
-an unrelated Session update, or an older result cannot complete the Task.
+alive. Only matching ACP target prompt completions correlated to recorded delegations
+can advance the Task. With several targets, the adapter waits for all of them. Verified
+results and native ContentBlocks then enter the same coordinator queue for one final
+natural answer. That result-summary turn cannot dispatch or restart work. A busy target,
+an empty result, an unrelated Session update, or an older result cannot complete the Task.
 
 ACP Agent turns have no artificial wall-clock deadline. An initial coordinator
 turn, a delegated target turn, and the final synthesis turn end only when ACP
@@ -343,21 +371,30 @@ Qoder, Qwen Code, MiniMax Code, and Kimi Code, the Gateway injects the same five
 coordinator: Session list, start, send, status, and cancel. OpenClaw ACP does
 not accept client-supplied MCP servers, so the same coordination contract maps
 to OpenClaw's native Session tools. `session_start` and `session_send` return an
-opaque delegation ID. After either succeeds, the backend Agent must not poll,
-repeat the work, or answer from its own context; the adapter owns waiting,
-cancellation, permission routing, and result correlation.
+opaque delegation ID. The coordinator can dispatch several independent Sessions, then
+ends its turn without polling, repeating work, or claiming completion. The adapter owns
+waiting, cancellation, permission routing, and result correlation.
 
-The coordinator MCP server also publishes the stable coordination contract
-through the MCP initialization `instructions` field. Backends whose drivers
-declare `coordinatorMcpInstructions` receive only the dynamic natural task
-instruction on each turn; this avoids appending the same routing and response
-rules to the persistent Session history. The capability is enabled only after the Agent host
-has been verified to project MCP server instructions into model context; it
-currently applies to OpenCode, Qoder, Qwen Code, and Claude Code. The shared
-payload stays within a 2 KiB portability budget. Unverified Agents—or a future
-payload that exceeds that budget—keep the complete per-turn prompt as a safe
-fallback. This flag does not describe general MCP support. Project Sessions
-never receive the coordinator MCP server.
+All ACP coordinator Sessions prefix their prompts with the full stable instructions on
+rounds 1, 21, 41, and so on; other rounds carry the dynamic task instruction without that
+prefix. Accepted logical rounds are counted per Session and persisted across restarts.
+Execution, update routing, and result synthesis count; internal tool iterations, steering
+within a round, and restarts do not. Older Sessions without a count receive the prefix on
+their next accepted round. The interval of 20 is a global internal constant, not a user
+setting. Refreshes neither recreate Sessions nor change contract versions.
+
+The common rules and backend-specific notes have one source, shared by the periodic
+prefix and the optional MCP initialization response's `instructions` field. Backends
+without delegation omit project-routing rules. MCP instructions are published only when
+the driver declares `coordinatorMcpInstructions` and the payload fits the 2 KiB portability
+budget; the capability is currently enabled for OpenCode, Qoder, Qwen Code, Claude Code,
+and Codex. Other backends, or payloads exceeding that budget, use the same periodic prefix,
+not a full per-round fallback. This flag does not control general MCP support or tool
+availability. Project and isolated Sessions are unchanged and receive neither the
+coordinator MCP server nor these refreshes.
+
+This is a periodic reminder, not detection of backend context compaction or a guarantee
+that rules survive it. Token savings have not been established.
 
 `session_status` is observational only. If the query fails, the backend Agent
 must report the failure; it must not inspect the target directory with native
@@ -572,5 +609,5 @@ Before merging a change, verify:
 5. Is completion spoken only from a final backend Agent result?
 6. Does the UI use host lifecycle APIs for its local Gateway, without bypassing it to manage backend processes directly?
 7. Can interruption postpone speech without cancelling submitted Task?
-8. Do tests cover FIFO serialization, fixed Session reuse, tool animation, and
+8. Do tests cover bounded concurrency, task-bound Session reuse, tool animation, and
    delivery retry?

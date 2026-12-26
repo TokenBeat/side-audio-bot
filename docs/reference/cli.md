@@ -8,15 +8,15 @@ After installation, run `qwenaudio` from any directory. In a source checkout, ru
 | --- | --- |
 | `qwenaudio --version` | Show the CLI version |
 | `qwenaudio config` | Show the config path; create a template if missing |
-| `qwenaudio config show` | Show the configured voice provider, model, and available models without credentials |
-| `qwenaudio config set --realtime-model ID` | Change the current provider's model setting |
+| `qwenaudio config show` | Show the configured voice provider, model, and supported models without credentials |
+| `qwenaudio config set --realtime-model ID` | Select a supported model for the current provider |
 | `qwenaudio doctor` | Read-only configuration, connection, and state checks |
 | `qwenaudio doctor --json` | Print diagnostic JSON |
 | `qwenaudio doctor --turn ID` | Build a turn timeline from local logs |
 | `qwenaudio setup` | Check integration readiness for all backends |
 | `qwenaudio setup --backend qwen --json` | Check one backend and print JSON |
 
-`config show` reads configuration, not live model availability. `setup` does not verify backend accounts or quota. [Apply configuration changes](../operations/gateway.md#applying-configuration-changes) after changing models.
+`config show` reads the framework-maintained model list, not live model availability. `config set` selects an existing supported ID; it cannot add a model or change its adaptation parameters. See [model selection](../configuration/frontend.md#select-a-supported-model). `setup` does not verify backend accounts or quota. [Apply configuration changes](../operations/gateway.md#applying-configuration-changes) after changing models.
 
 ## Gateway
 

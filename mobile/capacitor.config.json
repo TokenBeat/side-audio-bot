@@ -2,9 +2,10 @@
   "appId": "com.qwenaudio.agent",
   "appName": "Qwen Audio Agent",
   "webDir": "dist",
+  "loggingBehavior": "none",
   "server": {
     "hostname": "qwaudio.local",
-    "iosScheme": "https",
+    "iosScheme": "capacitor",
     "androidScheme": "https"
   },
   "plugins": {

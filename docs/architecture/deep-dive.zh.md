@@ -37,7 +37,7 @@ final ASR
       Task accepted
           │ response returns to Realtime immediately
           ▼
-      owner FIFO queue
+      bounded owner queue
           │
           ▼
       configured BackendPort
@@ -49,8 +49,12 @@ final ASR
       Realtime naturally speaks the result
 ```
 
-`spawn_thinking` 永不等待所请求的工作完成。用户可以在多个 Task 项排队期间继续
-说话。对于每个 owner，一次只有一个 Task 项被发送到配置的 BackendPort。
+`spawn_thinking` 永不等待所请求的工作完成。后台执行期间用户仍可继续说话。
+任务准入默认全局和每个 owner 各有一个活动名额，名额占用时后续请求排队。
+直接执行中的任务在等待输入或权限时仍占用名额；ACP 协调轮次派出独立工作并结束后，
+释放任务准入名额和协调 Session 租约，项目 Session 继续执行，其数量不受准入上限控制。
+回答追问或定向调整继续作用于原任务，新工作不会隐式取消已有工作。
+无论如何配置任务准入上限，ACP 都只使用一个协调 Session。
 
 ## 3. 实时边界
 
@@ -59,7 +63,7 @@ final ASR
 
 | 契约 | 工具 |
 | --- | --- |
-| 核心契约 | `spawn_thinking`、`get_agent_task_status`、`cancel_agent_task`、`respond_permission`、`respond_agent_input`、`get_current_time` |
+| 核心契约 | `spawn_thinking`、`update_agent_task`、`get_agent_task_status`、`cancel_agent_task`、`respond_permission`、`get_current_time` |
 | 可选能力 | `memory`、`web_search`、`fetch_url`、`knowledge`、`recall`、`notes`、`schedule_reminder`、`enter_sleep`；动态 MCP 工具同样随配置提供 |
 
 固定的 `config/frontend-agent/PROMPT.md` 只可点名核心契约工具，维护对话、工作受理与结果、
@@ -72,12 +76,18 @@ Prompt 或核心工具中反向引用；可选工具之间也不写死对方的�
 
 核心与可选是提示词维护约定，不是运行时分类；核心工具名单仅保留在边界测试中。
 注册表只保存工具定义和实际生效的可选策略，例如能力要求、结果大小限制和重复调用处理，
-不要求工具声明分组或执行模式。未配置后台时不提供 `spawn_thinking`，待确认工具仅在
-存在真实请求时提供；即使属于核心契约，未提供的工具也不能调用。测试检查固定 Prompt、
-工具引用和能力开关，防止新增可选能力重新耦合进核心规则。
+不要求工具声明分组或执行模式。未配置后台时不提供 `spawn_thinking` 和 `update_agent_task`，
+`respond_permission` 仅在存在真实待确认权限时提供；即使属于核心契约，未提供的工具也不能调用。
+测试检查固定 Prompt、工具引用和能力开关，防止新增可选能力重新耦合进核心规则。
 
 当 Gateway 存在待确认的后台权限时，提供 `respond_permission`。
 模型只回答权限请求；Gateway 负责查找请求及其关联 Task，再转发决定。
+
+`update_agent_task` 把用户的指令交回已有工作；有待补充输入时，同一工具直接回答该请求，
+可通过 `input_request_id` 绑定具体请求。确认、拒绝或修改要求都以自然语言写入 `instruction`，
+由后台结合原上下文解释；Gateway 不按关键词分类，也不把缺省决定当作批准。
+没有待补充输入时，能否调整工作取决于后台的 steering 能力。
+终止整项工作使用 `cancel_agent_task`。客户端 Gateway 协议仍保留独立的 `task.input.respond` 命令。
 
 `memory` 通过一个扁平接口维护两份普通 Markdown 文档。每次调用只执行一个
 原子操作：`read`、`append` 或 `replace`；`replace` 使用唯一匹配的原文定位，
@@ -136,13 +146,14 @@ PermissionPolicy 由语音、客户端命令和定时工作共用，以 BackendP
 不能启用相应工具，也不会写入持久对话。
 
 传递给 `spawn_thinking` 的 `objective` 是对用户请求的保守解释，而非执行计划。
-提交前必须结合当前对话把"继续那个页面"之类的指代解析成一条自包含指令。该指令就是
-后台 Agent 唯一收到的模型可见文本；ASR 原文不再作为第二份任务描述附加。后台 Agent
-不接收前台人格、长期记忆或最近聊天历史；与执行有关的事实必须先解析进指令，而不是
-转发这些文档。
+提交前结合当前对话把"继续那个页面"之类的指代解析成自包含指令。该指令仍是执行依据，
+ASR 原文不作为第二份任务描述附加。运行时可额外补充最多 2,000 字符的新增人机对话，
+按协调 Session 跟踪已投递位置，避免后续轮次反复附加相同历史。对话仅供理解背景，
+不构成新的执行要求；不复制工具调用、工具结果、后台原始输出、前台人格或长期记忆。
+这一机制不增加前台工具。
 
 一次后台轮次可以返回结果，也可以提出继续工作所需的问题、选择、确认或补充信息。
-前台自然转达后者；用户随后回答时，再通过 `spawn_thinking` 以同一工作的续办关系提交，
+前台自然转达后者；用户随后回答时，通过 `update_agent_task` 交回同一工作 ID，
 而不是在前台推测或模拟后续执行。这一语义不依赖具体问题内容或关键词。
 
 当前轮附件由 Gateway 自动作为协议原生 Part 随任务传递，而不是放入模型可见的 JSON
@@ -151,30 +162,35 @@ Gateway 分配的会话内输入 ID。Task ID、owner、生命周期、时间戳
 Gateway/BackendPort 的结构化数据，不进入后台 Agent 的任务指令。工作目录和用户
 时区也不重复拼入每轮文本；协议或后台自身的运行上下文负责这些信息。
 
-## 4. 固定后端 Agent Session
+## 4. 持久后端 Agent Session
 
 这里的“协调 Session”属于 ACP 后台接入，不是框架的编排运行时。
 编排运行时通过 `BackendPort` 管理工作，不要求 A2A 或自定义后台提供同样的 Session 结构。
 
-ACP 适配器为每个 owner 和后端拥有一个持久协调器 Session 身份：
+ACP 适配器为每个 owner 和后端维护一个持久协调 Session。
+请求、调整和结果整理共用 FIFO 队列，租约只覆盖协调轮次，不覆盖独立项目的执行时间。
+Gateway 记录原生 ACP Session ID，在需要时恢复；项目 Session 的续接沿用记录的工作目录。
+执行历史始终由后台管理。
 
-```text
-qwen-audio-agent:<owner>:backend
-```
+调整根据已记录的执行目标投递，不选择碰巧空闲的 Session。独立工作的修改统一经过协调 Session，
+由它通过 `session_send` 选择原项目 Session，再由适配器执行 steer 或续接。
+只有目标投递成功才算送达，协调模型的口头答复不算。直接执行的工作在完成后，
+原上下文可用时可以续接；已完成的框架 ACP 委派同样支持续接：Runtime 只转交不透明的后台上下文，
+Adapter 恢复原协调 Session，并在任何副作用前验证项目绑定。ACP 私有 continuation 包含 `version: 1`、
+原协调 Session 的 `token`，以及记录 `sessionId`、`directory`、`title` 的 `projects` 数组（直接工作为空数组）。
+委派续接轮次只允许向原绑定项目调用 `session_send`，禁止 `session_start`，没有实际投递目标就不能算成功。
+持久项目绑定与本轮执行分开记录，不重跑未修改的其他项目。缺少该版本化绑定的旧 ACP 上下文明确报错，
+不猜测或迁移；没有可靠定向续接入口的原生委派不提供续接上下文。协调 Session 忙时排队，
+不能把调整发给正在执行的另一项工作。
 
-Gateway 在该稳定键之后存储原生 ACP Session ID，并在后续轮次调用
-`session/resume`。项目委派同样在其记录的工作目录中恢复选定的原生 Session，
-因此语音发起的工作保留在后端自己的 Session 历史中，而非 Gateway 副本中。
+任务准入上限不会创建额外的协调 Session，也不限制独立项目 Session 的数量。
+Session 分开并不隔离工作目录、文件或外部资源。
 
-语音浏览器会话 ID 和 Task ID 不会更改该身份。因此，新的语音对话会继续使用
-相同的后端 Agent 上下文。
-
-Gateway 队列和 ACP 适配器都对写入进行串行化。这种双重保护防止并发消息在一个
-后端 Session 内部发生竞争。
-
-后端 Agent 拥有自己的执行策略。qwen-audio-agent 只提供一条自包含自然任务指令和
-当前轮次的协议原生附件；它不转发前台历史或偏好，不规定状态 JSON，也不指导后端
-Agent 如何使用后端特定能力。
+持久协调 Agent 负责分派执行并整理结果。对于目标明确独立、适合持续独立执行的工作，使用项目
+Session；简短操作、澄清和结果整理留在协调 Session。相关后续要求继续指向原项目 Session，
+不另建重复工作；用户无需明确要求单独的 Session。同一轮可以派出多项独立工作，随后结束
+当前轮次，不等待、不轮询，也不在本地重复执行已委派的工作。不支持委派的后台直接执行请求。
+后台收到自然语言指令、有界对话背景及原生附件，不需要输出任务状态 JSON。
 
 ## 5. Task 状态
 
@@ -236,18 +252,18 @@ Agent 请求次数耗尽分别进入 Gateway 的取消或失败路径。Gateway 
 Session 工具已经成功创建或续接目标任务，并返回 Adapter 验证过的运行与 Session
 标识，而不是模型输出的某个字段。ACP 只负责如实传递工具调用、工具结果和当前回合的
 终止；Adapter 将验证后的关联发布给 TaskManager，后者据此把原始 Task 移至
-`delegated`，并释放后端 Agent 串行化锁和 Task 调度通道。因此，其他语音请求可以在
-目标 Session 运行期间使用协调器。
+`delegated`。协调轮次结束后释放协调 Session 租约，并在委派事件中声明让出任务准入名额。
+TaskManager 释放名额但不会把任务标记为完成，因此后续请求可以进入同一协调 Session，
+项目 Session 同时独立执行。其他 Adapter 不显式让出名额时，保留原有准入行为。
 
-协调 Agent 可以在工具成功后自然结束当前 ACP 回合，但该文本不控制任务状态，也不会
+派出或续接成功后，协调 Agent 结束当前 ACP 回合，不等待委派工作完成；该文本不控制任务状态，也不会
 被解释为完成信号。关联 ID、目标 Session 和生命周期完全保留在 Gateway 的 Task
 Registry 与 Adapter 运行时中，不要求模型回显。
 
-适配器独立地保持 Task 生命周期和事件订阅存活。只有与委派 ID 关联的匹配 ACP
-目标提示完成才能完成 Task。然后适配器短暂重新获取后端 Agent 锁，并将经验证的
-结果及其原生 ContentBlock 发送给它整理最终答复。繁忙的目标、空结果、无关的
-Session 更新或旧结果
-都无法完成 Task。
+适配器独立地保持 Task 生命周期和事件订阅存活。只有与已记录委派关联的 ACP 目标轮次
+完成才能推进 Task；多个目标需要全部结束后统一处理。经验证的结果及原生 ContentBlock
+重新进入同一个协调队列，整理一次最终答复。结果整理轮次不能再次派出或重启工作。
+繁忙的目标、空结果、无关的 Session 更新或旧结果都无法完成 Task。
 
 ACP Agent 轮次不设人为墙钟超时。初始协调轮次、委派目标轮次和最终整理轮次，
 只会在 ACP 报告完成、用户显式取消 Task，或后端进程退出/关闭时结束。连接初始化
@@ -269,16 +285,23 @@ ACP Agent 轮次不设人为墙钟超时。初始协调轮次、委派目标轮�
 MiniMax Code 和 Kimi Code），Gateway 向协调器注入相同的五个工具：Session list、start、
 send、status 和 cancel。OpenClaw ACP 不接受客户端提供的 MCP 服务器，
 因此相同的协调契约映射到 OpenClaw 的原生 Session 工具。`session_start`
-和 `session_send` 返回不透明的委派 ID。在任一成功后，后端 Agent 不得轮询、
-重复工作或从自己的上下文中回答；适配器负责等待、取消、权限路由和结果关联。
+和 `session_send` 返回不透明的委派 ID。协调 Agent 可派出多个独立 Session，随后结束
+当前轮次，不轮询、不重复执行，也不宣称完成；适配器负责等待、取消、权限路由和结果关联。
 
-协调 MCP Server 还会通过 MCP 初始化响应的 `instructions` 字段发布稳定协调契约。
-后台 Driver 只有在确认 Agent Host 会把 MCP Server instructions 投射进模型上下文后，
-才声明 `coordinatorMcpInstructions`；这些后台每轮只接收动态自然任务指令，避免把
-相同的路由与返回规则反复追加到持久 Session 历史。目前已确认 OpenCode、Qoder、Qwen Code
-和 Claude Code，并将共享内容控制在 2 KiB 的可移植预算内。尚未验证的后台，或未来
-超过预算的内容，继续使用完整的逐轮 Prompt 安全回退。该标志不表示后台是否普遍支持
-MCP。项目 Session 不会连接协调 MCP Server。
+所有 ACP 协调 Session 统一在第 1、21、41……轮的 Prompt 前缀中注入完整稳定指令；
+其他轮次只携带动态任务指令，不附加该前缀。已受理的逻辑轮次按 Session 计数并持久化，
+重启后继续。执行、更新路由和结果整理均计数；内部工具迭代、同一轮的 steer 和重启不计数。
+没有计数的旧 Session 在下一个受理轮次补充前缀。间隔 20 是全局内部常量，不新增用户配置；
+刷新不重建 Session，也不变更契约版本。
+
+公共规则与后台专属说明只有一个来源，由定期前缀和可选的 MCP 初始化响应 `instructions`
+字段共用；不支持委派的后台省略项目路由规则。只有 Driver 声明 `coordinatorMcpInstructions`，
+且内容不超过 2 KiB 可移植预算时，才发布 MCP instructions。目前为 OpenCode、Qoder、
+Qwen Code、Claude Code 和 Codex 启用此能力。其他后台或超出预算的内容仍使用相同的
+定期前缀，不回退到每轮注入完整规则。该标志不控制通用 MCP 支持或工具可用性。
+项目及隔离 Session 保持不变，既不连接协调 MCP Server，也不接收这些刷新。
+
+这是定期提醒，不是后台上下文压缩检测，也不保证规则在压缩后仍然保留；尚未证实 Token 节省。
 
 `session_status` 仅用于观察。如果查询失败，后端 Agent 必须报告失败；
 不得使用原生工具检查目标目录或复制委派的工作。
@@ -442,4 +465,4 @@ macOS 桌面渲染器打包在应用程序内部。Electron 从私有的随机�
 5. 完成播报是否仅来自最终后端 Agent 结果？
 6. UI 是否通过宿主生命周期接口管理本机 Gateway，且不绕过它直接管理后台进程？
 7. 打断是否能在不取消已提交 Task 的情况下推迟语音？
-8. 测试是否覆盖 FIFO 串行化、固定 Session 复用、工具动画和交付重试？
+8. 测试是否覆盖有界并发、任务绑定 Session 的复用、工具动画和交付重试？

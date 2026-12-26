@@ -21,11 +21,12 @@ export function createFrontendRuntime({
   taskAnnouncementFactory = createTaskAnnouncementRuntime,
   frontendToolSources = [],
   memoryService, sessionDigests = null, notesStore,
-  taskOperations, backendRuntime, backendAvailability = null,
+  taskOperations, backendRuntime, backendAvailability = null, backendComputerUse = false,
   respondAuthorization, respondInput, permissionPolicy,
   realtimeFrontendFactory,
   frontendRetrieval = null, frontendKnowledge = null,
   spawnThinkingDescription = '',
+  createInteraction,
 } = {}) {
   const observers = new SessionObservers(sessionObservers)
   const sessions = new Set()
@@ -38,10 +39,11 @@ export function createFrontendRuntime({
     error: error.message,
   }))
   const dependencies = {
+    createInteraction,
     config, taskManager, inputAssets, conversationSync, realtimeProviderRegistry,
     defaultRealtimeProvider, taskAnnouncementFactory, frontendToolSources,
     frontendToolSourcesReady, observers, memoryService, sessionDigests, notesStore,
-    taskOperations, backendRuntime, backendAvailability,
+    taskOperations, backendRuntime, backendAvailability, backendComputerUse,
     respondAuthorization, respondInput, permissionPolicy, realtimeFrontendFactory,
     frontendRetrieval, frontendKnowledge, spawnThinkingDescription,
   }

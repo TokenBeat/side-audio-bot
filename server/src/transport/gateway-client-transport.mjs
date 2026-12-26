@@ -190,11 +190,13 @@ export function attachGatewayClientTransport(server, {
     let admitted = false
     let clientLease = null
     let runtimeMessageChain = Promise.resolve()
+    const extensionCleanups = new Set()
     const voiceClient = {
       ws,
       descriptor,
       applyInputSuspension: status => sessionRuntime.applyInputSuspension(status),
       realtimeStatus: () => sessionRuntime.status(),
+      inputState: () => sessionRuntime.inputState(),
       isAlive: () => ws.readyState === WebSocket.OPEN,
       deactivate: replacement => sessionRuntime.deactivate(replacement?.descriptor),
     }
@@ -328,6 +330,18 @@ export function attachGatewayClientTransport(server, {
         const result = await clientEventRouter.publish(message, {
           source: runtimeSource(),
           effects: {
+            setExternalInput(enabled, options) { sessionRuntime.setExternalInput(enabled, options) },
+            onRealtimeEvent(listener) { return sessionRuntime.onRealtimeEvent(listener) },
+            appendAudio(audio) { sessionRuntime.handleClientEvent({ type: GatewayClientEvent.AUDIO_APPEND, audio }) },
+            setInputCollecting(active) { sessionRuntime.setInputCollecting(active) },
+            submitInput(parts) { sessionRuntime.submitExternalInput(parts) },
+            publishClientState(state, data) {
+              send(ws, { type: GatewayServerEvent.CLIENT_STATE, state, data })
+            },
+            onDisconnect(cleanup) {
+              extensionCleanups.add(cleanup)
+              return () => extensionCleanups.delete(cleanup)
+            },
             setAssistantProfile(profile) {
               // Only a server-registered Client Event handler can reach this
               // effect. The Client supplies a schema-validated identifier,
@@ -448,6 +462,7 @@ export function attachGatewayClientTransport(server, {
       sessionRuntime.handleClientEvent(event, {
         descriptor,
         capabilities: clientProtocol.capabilities,
+        capabilitiesNegotiated: clientProtocol.mode === 'v6',
       })
     })
 
@@ -463,6 +478,12 @@ export function attachGatewayClientTransport(server, {
         closeCode: Number(code),
         closeReason: reason?.toString() || undefined,
       })
+      for (const cleanup of extensionCleanups) {
+        try { cleanup() } catch (error) {
+          connectionLogger.warn('client_extension.cleanup_failed', { error: error.message })
+        }
+      }
+      extensionCleanups.clear()
       sessionRuntime.close()
       const connections = voiceConnections.get(ownerId)
       connections?.delete(voiceClient)
@@ -521,6 +542,20 @@ export function attachGatewayClientTransport(server, {
       await new Promise(resolveClose => {
         wss.close(() => resolveClose())
       })
+    },
+    inputStatus({ ownerId } = {}) {
+      const clients = []
+      for (const [owner, connections] of voiceConnections) {
+        if (ownerId !== undefined && owner !== ownerId) continue
+        const active = activeVoiceClients.active(owner)
+        if (!active || !connections.has(active) || !active.isAlive()) continue
+        clients.push({ clientType: active.descriptor.type, ...active.inputState() })
+      }
+      return {
+        inputEnabled: clients.length ? clients.some(client => client.inputEnabled) : null,
+        inputActive: clients.some(client => client.inputActive),
+        clients,
+      }
     },
     status() {
       const byType = { desktop: 0, cli: 0, web: 0 }

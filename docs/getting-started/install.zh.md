@@ -26,6 +26,9 @@
 以下是 **CLI / 源码** 的要求：Node.js ^22.22.2、^24.15.0 或 >=26.0.0，npm 10+。
 源码仓库提供 `.nvmrc` 和 `.node-version`，使用 nvm 时可运行 `nvm use`。
 
+Windows 使用 Node 24.x 时，请选择 24.16.0 或更新版本；24.15.0 存在
+[已在 24.16.0 修复的 TCP 原生崩溃](https://github.com/nodejs/node/issues/63620)。
+
 安装正式版：
 
 ```bash
@@ -91,6 +94,6 @@ CLI 与桌面版默认共享 `~/.config/qwaudio/config.env`，运行时状态分
 ## 获取 DashScope API Key
 
 1. 打开百炼控制台的 [API Key 页面](https://bailian.console.aliyun.com/?tab=model#/api-key)，登录并创建 Key。
-2. 将 Key 填入桌面设置，或写入 `config.env` 的 `DASHSCOPE_API_KEY`。
+2. 将 Key 填入桌面设置，或写入 `config.env` 的 `QWEN_AUDIO_REALTIME_API_KEY`。
 
 免费额度及适用条件以[百炼官方说明](https://help.aliyun.com/zh/model-studio/new-free-quota)为准。开始前确认账户可用额度与计费设置，不要公开 Key 或提交配置文件。

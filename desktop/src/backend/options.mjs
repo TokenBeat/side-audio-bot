@@ -59,14 +59,14 @@ export function backendOptionStates(report) {
     title: '',
   }]
   for (const item of report?.backends || []) {
-    // Generic ACP is configured outside this picker. Keep an existing selection,
-    // including its unavailable state, without offering an unconfigured command.
-    if (item.id === 'acp' && item.selected !== true) continue
+    // An ACP command must already be configured before it can be selected here.
+    if (item.id === 'acp' && item.selected !== true && item.ready !== true) continue
     const ready = item.ready === true
     const install = item.install || {}
     const configuration = item.onboarding?.configuration || {}
     const configurationRequired = configuration.required === true
     const configurationReady = configuration.status === 'authenticated'
+    const nativeAction = configuration.nativeAction || configuration.action
     states.push({
       id: item.id,
       label: item.label || item.id,
@@ -76,10 +76,16 @@ export function backendOptionStates(report) {
       selectable: ready || item.selected === true,
       // 仅"不可用且支持一键安装"时显示安装按钮；acp 等无安装规格的
       // 后台由 installSupport 标记 supported:false，自然不显示按钮。
-      installable: !ready && install.supported === true,
+      installable: !ready && install.supported === true && install.steps?.length !== 0,
+      installLabel: install.steps?.length && install.steps.every(step => step.component === 'adapter')
+        ? '安装适配器'
+        : '安装',
       requiresConfirmation: install.requiresConfirmation === true,
       configurationRequired,
       configurationReady,
+      ...(nativeAction ? { manualConfiguration: true } : {}),
+      ...(configuration.status ? { authenticationStatus: configuration.status } : {}),
+      ...(configuration.voiceReuseAvailable === false ? { voiceReuseAvailable: false } : {}),
       configurable: (
         ready
         && configuration.action != null
@@ -87,7 +93,7 @@ export function backendOptionStates(report) {
         && configuration.status !== 'authenticated'
       ),
       configurationLabel: configuration.action?.label || '配置',
-      configurationHint: configuration.action?.hint || '',
+      configurationHint: nativeAction?.hint || '',
       onboardingState: item.onboarding?.state || (
         configurationRequired ? 'configuration-required' : (
           ready ? 'installed' : 'not-installed'

@@ -29,6 +29,7 @@ function sidebar(prefix = '') {
         page('WebUI 浏览器', 'WebUI', 'getting-started/webui'),
         page('移动端', 'Mobile', 'getting-started/mobile'),
         page('桌面版', 'Desktop', 'desktop/overview'),
+        page('Skydive 桌面控制', 'Skydive Desktop Control', 'desktop/dual-brain'),
         page('桌宠皮肤', 'Pet Skins', 'desktop/pet-skin-spec'),
       ],
     },
@@ -55,9 +56,16 @@ function sidebar(prefix = '') {
           collapsed: true,
           items: [
             page('Qwen Audio Realtime', 'Qwen Audio Realtime', 'voice-frontends/qwen-audio-realtime'),
+            page('Qwen Audio Live', 'Qwen Audio Live', 'voice-frontends/qwen-audio-live'),
             page('Qwen Omni Realtime', 'Qwen Omni Realtime', 'voice-frontends/qwen-omni-realtime'),
             page('StepAudio 3 Realtime', 'StepAudio 3 Realtime', 'voice-frontends/stepfun'),
-            page('GPT-Live', 'GPT-Live', 'voice-frontends/gpt-live'),
+            {
+              text: 'OpenAI', collapsed: true,
+              items: [
+                page('GPT Realtime', 'GPT Realtime', 'voice-frontends/openai-realtime'),
+                page('GPT Live', 'GPT Live', 'voice-frontends/gpt-live-1'),
+              ],
+            },
             page('Google Live', 'Google Live', 'voice-frontends/google-live'),
             page('Speech-to-Speech', 'Speech-to-Speech', 'voice-frontends/speech-to-speech'),
             page('MiniCPM-o', 'MiniCPM-o', 'voice-frontends/minicpm-o'),

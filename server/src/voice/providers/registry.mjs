@@ -1,15 +1,21 @@
 import { config } from '../../core/config.mjs'
 import {
   listDashScopeRealtimeModelProfiles,
+  normalizeRealtimeProvider,
+  realtimeModelCatalog,
+  resolveRealtimeModelProfile,
 } from '../../../../shared/realtime-provider-catalog.mjs'
 import { dashscopeProvider } from './dashscope.mjs'
-import { gptLiveProvider } from './gpt-live.mjs'
+import { dashscopeLiveProvider } from './dashscope-live.mjs'
+import { openaiRealtimeProvider } from './openai-realtime.mjs'
+import { openaiLiveProvider } from './openai-live.mjs'
 import { googleLiveProvider } from './google-live.mjs'
 import { doubaoSeeduplexProvider } from './doubao-seeduplex.mjs'
+import { doubaoSeedRealtimeProvider } from './doubao-seed-realtime.mjs'
 import { s2sProvider } from './s2s.mjs'
 import { miniCpmOProvider } from './minicpm-o.mjs'
 import { stepfunProvider } from './stepfun.mjs'
-import { createRealtimeProviderRegistry } from './provider-registry.mjs'
+import { RealtimeProviderRegistry } from './provider-registry.mjs'
 
 export {
   createRealtimeProviderRegistry,
@@ -18,13 +24,37 @@ export {
   validateRealtimeProvider,
 } from './provider-registry.mjs'
 
-export const defaultRealtimeProviderRegistry = createRealtimeProviderRegistry({
+// SDK registries keep their direct key/alias contract. Built-in service selection
+// additionally routes a model to its declared protocol adapter.
+class BuiltinRealtimeProviderRegistry extends RealtimeProviderRegistry {
+  resolve(requested = config.audioProvider) {
+    const adapter = super.resolve(requested)
+    const provider = adapter.provider || adapter.key
+    const catalog = realtimeModelCatalog(provider, config.realtimeModelCatalogs)
+    // Catalog-backed services always use the model's binding, even when the
+    // original adapter shares the service name. Upstream-managed models keep
+    // their direct adapter selection.
+    if (!catalog) return adapter
+    let activeProvider
+    try { activeProvider = normalizeRealtimeProvider(config.audioProvider) } catch { /* custom SDK provider */ }
+    if (activeProvider !== provider && requested !== provider) return adapter
+    const model = activeProvider === provider ? config.realtimeModel : catalog.defaultModel
+    const profile = resolveRealtimeModelProfile(model, provider, config.realtimeModelCatalogs)
+    if (!profile.adapter) throw new Error(`${model} 不属于 ${provider} 支持的模型；请选择列表中的模型`)
+    return super.resolve(profile.adapter)
+  }
+}
+
+export const defaultRealtimeProviderRegistry = new BuiltinRealtimeProviderRegistry({
   providers: [
     dashscopeProvider,
+    dashscopeLiveProvider,
     stepfunProvider,
-    gptLiveProvider,
+    openaiRealtimeProvider,
+    openaiLiveProvider,
     googleLiveProvider,
     doubaoSeeduplexProvider,
+    doubaoSeedRealtimeProvider,
     s2sProvider,
     miniCpmOProvider,
   ],
@@ -37,13 +67,14 @@ export function resolveRealtimeProvider(requested) {
 }
 
 function providerDescriptor(provider) {
+  const key = provider.provider || provider.key
   return {
-    key: provider.key,
+    key,
     label: provider.label,
     model: provider.model(),
     realtimeModelIds: provider.modelCatalog?.().map(profile => profile.id)
       ?? (provider.key === 'dashscope'
-        ? listDashScopeRealtimeModelProfiles().map(profile => profile.id)
+        ? listDashScopeRealtimeModelProfiles(config.realtimeModelCatalogs).map(profile => profile.id)
         : null),
     configured: provider.isConfigured(),
   }
@@ -63,7 +94,8 @@ export function describeActiveRealtime(requested, {
   const provider = registry.resolve(requested || config.audioProvider)
   const modelProfile = provider.modelProfile?.() || null
   return {
-    provider: provider.key,
+    provider: provider.provider || provider.key,
+    adapter: provider.key,
     label: provider.label,
     model: provider.model(),
     modelProfile,
@@ -71,7 +103,7 @@ export function describeActiveRealtime(requested, {
     transportCapabilities: modelProfile?.transportCapabilities || null,
     modelCatalog: provider.modelCatalog?.()
       ?? (provider.key === 'dashscope'
-        ? listDashScopeRealtimeModelProfiles()
+        ? listDashScopeRealtimeModelProfiles(config.realtimeModelCatalogs)
         : []),
     voice: provider.voice(),
     inputSampleRate: provider.inputSampleRate,
@@ -88,15 +120,21 @@ export function describeActiveRealtime(requested, {
  */
 export const REALTIME_PROVIDERS = Object.freeze({
   dashscope: dashscopeProvider,
+  'dashscope-live': dashscopeLiveProvider,
   stepfun: stepfunProvider,
-  'gpt-live': gptLiveProvider,
-  openai: gptLiveProvider,
-  gptlive: gptLiveProvider,
-  'gpt-realtime': gptLiveProvider,
+  'openai-realtime': openaiRealtimeProvider,
+  'gpt-live': openaiRealtimeProvider,
+  openai: openaiRealtimeProvider,
+  gptlive: openaiRealtimeProvider,
+  'gpt-realtime': openaiRealtimeProvider,
+  'gpt-live-1': openaiLiveProvider,
+  gptlive1: openaiLiveProvider,
+  'openai-live': openaiLiveProvider,
   'google-live': googleLiveProvider,
   google: googleLiveProvider,
   'gemini-live': googleLiveProvider,
   'doubao-seeduplex': doubaoSeeduplexProvider,
+  'doubao-seed-realtime': doubaoSeedRealtimeProvider,
   doubao: doubaoSeeduplexProvider,
   seeduplex: doubaoSeeduplexProvider,
   volcengine: doubaoSeeduplexProvider,

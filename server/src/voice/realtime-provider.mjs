@@ -15,6 +15,7 @@ import { frontendInputProjection } from '../../../shared/input-parts.mjs'
 import { RealtimeConfigurationError } from './realtime-errors.mjs'
 import { RealtimeResponseSlot } from './realtime-response-slot.mjs'
 import { sendBoundedWebSocket } from '../core/websocket-send.mjs'
+import { createAudioStreamDiagnostics } from './audio-stream-diagnostics.mjs'
 
 // Re-export provider-agnostic tools and instructions so existing callers
 // (tests, tool-call-handler, bootstrap) continue to work without changes.
@@ -55,18 +56,29 @@ function matchesConversationItem(expected, received) {
   if (expected.type === 'function_call_output') return expected.call_id === received.call_id
   if (expected.type !== 'message' || expected.role !== received.role) return false
   // Ignore automatically created microphone/assistant items on the same socket.
-  const text = item => (item.content || []).map(part => part.text || '').join('')
+  // StepFun acknowledges text as audio/transcript; input_audio is microphone input.
+  const text = item => (item.content || []).map(part => (
+    part.text || (part.type === 'input_audio' ? '' : part.transcript) || ''
+  )).join('')
   return text(expected) !== '' && text(expected) === text(received)
 }
 
 export function realtimeEventErrorMessage(event, fallback = '实时语音服务错误') {
+  const failed = event?.type === 'response.done' && event.response?.status === 'failed'
+  const statusDetails = failed ? event.response.status_details : null
+  const error = event?.error ?? statusDetails?.error
   const details = [
-    event?.error?.code,
-    event?.error?.type,
-    event?.error?.message,
+    error?.code,
+    error?.type,
+    error?.message,
+    statusDetails?.code,
+    statusDetails?.message,
+    statusDetails?.reason,
+    typeof statusDetails === 'string' ? statusDetails : '',
     event?.message,
   ].map(value => String(value || '').trim()).filter(Boolean)
-  return [...new Set(details)].join(': ') || fallback
+  return [...new Set(details)].join(': ')
+    || (failed ? '实时语音服务生成回复失败' : fallback)
 }
 
 // Behavioural capabilities of a provider's Realtime implementation. Defaults
@@ -78,12 +90,16 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   acknowledgesSessionUpdate: true,
   // Refuses concurrent response.create requests instead of queueing them.
   singleResponseSlot: false,
+  // Require a formal start; a final transcript may still arrive after completion.
+  requiresResponseCreated: false,
   // Echoes response metadata so client-created responses can be correlated
   // without confusing them with automatic server-side responses.
   responseMetadataCorrelation: false,
   // Applies instructions supplied on one response.create without requiring a
   // persistent conversation item.
   perResponseInstructions: false,
+  // Permission guidance belongs in the request itself rather than the reply.
+  permissionGuidanceInEnvelope: false,
   // Applies a client-selected output voice when creating a fresh Session.
   sessionOutputVoice: false,
   // Echoes a client-assigned item id in conversation.item.created. Some
@@ -96,17 +112,45 @@ const DEFAULT_CAPABILITIES = Object.freeze({
   restoreConversationContext: true,
   // Accepts conversation.item.create and acknowledges created items.
   conversationItems: true,
+  // User items can be appended without starting a new interaction.
+  contextOnlyItems: true,
   // Tool receipts resume the service's current interaction without an explicit
   // response request. They must be sent even while that interaction is active.
   automaticToolResponses: false,
+  // A real user item starts native generation without response.create.
+  automaticUserResponses: false,
   // Accepts response.create and response.cancel initiated by the client.
   clientResponses: true,
+  // Native work requests and updates run independently of voice responses.
+  nativeDelegation: false,
+  // Native updates may carry session-wide state without a delegation ID.
+  nativeSessionContext: false,
   // Allows session instructions to be refreshed after initial setup.
   mutableSession: true,
   // Requires an audio timeline before accepting the first visual frame.
   imageRequiresAudioStart: false,
+  // Voice plays while the backend works; playback responses gate no Gateway request.
+  concurrentVoicePlayback: false,
+  // A response with calls resumes on a response.create after all their outputs.
+  toolOutputsBeforeResponse: false,
+  // The model finishes the speech it already generated when the user interrupts: playback is not cleared.
+  interruptionPlaysOut: false,
+  // Output audio arrives at playback speed, with no lead: clients buffer it even from a local Gateway.
+  pacedOutputAudio: false,
+  // Explicit input mute keeps the service running without client audio during sleep.
+  inputMuteOnSleep: false,
 })
 const DEFAULT_RESPONSE_CANCEL_GRACE_MS = 1_000
+const DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS = 5_000
+const MAX_PENDING_DELEGATION_UPDATES = 64
+const DELEGATION_UPDATE_REQUEST_PREFIX = 'delegation_update_'
+const MAX_PENDING_FINAL_RESPONSES = 100
+const FINAL_TEXT_EVENTS = new Set([
+  'response.audio_transcript.done',
+  'response.output_audio_transcript.done',
+  'response.text.done',
+  'response.output_text.done',
+])
 
 export class RealtimeFrontend {
   constructor({
@@ -122,6 +166,7 @@ export class RealtimeFrontend {
     responseInactivityTimeoutMs,
     responseCompletionTimeoutMs,
     responseCancelGraceMs = DEFAULT_RESPONSE_CANCEL_GRACE_MS,
+    delegationUpdateTimeoutMs = DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS,
   } = {}) {
     this.provider = validateRealtimeProvider(provider)
     this.connectionId = randomUUID()
@@ -129,6 +174,10 @@ export class RealtimeFrontend {
       provider.createProtocol?.({
         connectionId: this.connectionId,
         provider,
+        // Protocol hook: a synthetic provider event, through normalizeIncoming.
+        emit: event => this.emitProviderEvent(event),
+        // Protocol hook: a wire event of its own; correlate: false skips requests.
+        send: (payload, options) => this.send(payload, options),
       }) ?? provider.protocol,
       provider.key || provider.label,
     )
@@ -150,10 +199,24 @@ export class RealtimeFrontend {
     this.restoringContext = false
     this.audioInputStarted = false
     this.activeResponses = new Set()
+    this.cancelledResponses = new Set()
+    // Only used by providers requiring response.created. false = awaiting final
+    // while active; true = successfully ended and awaiting one late final.
+    this.pendingFinalResponses = new Map()
+    // Voice-only playback responses (concurrentVoicePlayback).
+    this.playbackResponses = new Set()
+    // toolOutputsBeforeResponse: calls awaiting output; responses that made calls
+    // -> whether a response.create followed; whether a continuation is owed.
+    this.openCalls = new Set()
+    this.toolResponses = new Map()
+    this.continuationOwed = false
     this.pendingResponses = []
     this.retryingResponses = new Set()
     this.responseWaiters = new Map()
     this.conversationItemWaiters = new Map()
+    this.delegationUpdateWaiters = new Map()
+    this.delegationUpdateTimeoutMs = Number.isFinite(delegationUpdateTimeoutMs) && delegationUpdateTimeoutMs > 0
+      ? delegationUpdateTimeoutMs : DEFAULT_DELEGATION_UPDATE_TIMEOUT_MS
     this.conversationItemQueue = Promise.resolve()
     this.conversationItemGeneration = 0
     this.idleWaiters = []
@@ -186,6 +249,15 @@ export class RealtimeFrontend {
         event: 'realtime.response_slot_recovery', provider: this.provider.key, phase,
       }),
     })
+    this.audioDiagnostics = this.capabilities.pacedOutputAudio && typeof onDiagnostic === 'function'
+      ? createAudioStreamDiagnostics({
+          inputSampleRate: this.provider.inputSampleRate,
+          outputSampleRate: this.provider.outputSampleRate,
+          getBufferedAmount: () => this.ws?.bufferedAmount || 0,
+          onReport: fields => this.diagnose({ event: 'realtime.audio.transport',
+            provider: this.provider.key, connectionId: this.connectionId, ...fields }),
+        })
+      : null
   }
 
   diagnose(event) {
@@ -196,7 +268,7 @@ export class RealtimeFrontend {
     if (this.modelProfile?.family === 'unknown') {
       return Promise.reject(new RealtimeConfigurationError(
         `不支持的 Realtime 模型：${this.modelProfile.id}`
-        + `（${this.provider.label}）`,
+        + `（${this.provider.label}）；请选择受支持的模型，或升级框架以获取新增模型支持`,
       ))
     }
     if (!this.provider.isConfigured()) {
@@ -226,6 +298,7 @@ export class RealtimeFrontend {
         else resolve()
       }
       ws.on('open', () => {
+        this.audioDiagnostics?.start()
         try {
           const messages = normalizedEvents(
             this.protocol.connectionMessages?.({
@@ -253,8 +326,16 @@ export class RealtimeFrontend {
         this.onError?.(error)
         finish(error)
       })
-      ws.on('close', () => {
+      ws.on('close', (code, reason) => {
+        this.audioDiagnostics?.stop()
+        this.diagnose({
+          event: 'realtime.transport_closed',
+          provider: this.provider.key,
+          code,
+          reason: reason?.toString().slice(0, 512) || '',
+        })
         this.ready = false
+        this.protocol.sessionClose?.('transport_closed')
         this.sessionConfigured = false
         this.recentContextInjected = false
         this.resetResponses()
@@ -286,11 +367,39 @@ export class RealtimeFrontend {
     })
   }
 
+  emitProviderEvent(providerEvent) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+    try {
+      this.handleProviderEvent(providerEvent)
+    } catch (error) {
+      this.onError?.(error)
+    }
+  }
+
   handleProviderEvent(providerEvent, { onSessionReady, onSessionError } = {}) {
-    const events = normalizedEvents(
-      this.protocol.normalizeIncoming(providerEvent),
-    )
-    for (const event of events) {
+    const events = []
+    for (const event of normalizedEvents(this.protocol.normalizeIncoming(providerEvent))) {
+      if (event.type === 'response.audio.delta' || event.type === 'response.output_audio.delta') {
+        this.audioDiagnostics?.output(event.delta)
+      }
+      if (this.handleDelegationUpdateEvent(event)) continue
+      // Some providers replay early output after their formal response start.
+      // Late final text belongs to presentation, not to a new active response.
+      if (
+        this.capabilities.requiresResponseCreated
+        && event.type !== 'response.created'
+        && isResponseActivityEvent(event)
+        && !this.activeResponses.has(realtimeResponseId(event))
+        && !(event.type === 'response.done' && this.cancelledResponses.has(realtimeResponseId(event)))
+      ) {
+        const id = realtimeResponseId(event)
+        if (!FINAL_TEXT_EVENTS.has(event.type) || this.pendingFinalResponses.get(id) !== true) continue
+        this.pendingFinalResponses.delete(id)
+        event.__voiceLateFinal = true
+        this.onEvent?.(event)
+        events.push(event)
+        continue
+      }
       if (event.type === 'error' && this.restoringContext) {
         event.__voiceOrigin = 'restore'
       }
@@ -309,7 +418,9 @@ export class RealtimeFrontend {
         this.completeSessionSetup(onSessionReady, onSessionError)
       }
       this.handleLifecycle(event)
+      if (event.type === 'response.done') this.cancelledResponses.delete(realtimeResponseId(event))
       this.onEvent?.(event)
+      events.push(event)
     }
     return events
   }
@@ -342,9 +453,7 @@ export class RealtimeFrontend {
     this.recentContextInjected = true
     if (!this.capabilities.conversationItems) return
     if (!this.capabilities.restoreConversationContext) return
-    const recent = buildRecentConversationContext(
-      this.agentContext.recentMessages,
-    )
+    const recent = buildRecentConversationContext(this.agentContext.recentMessages)
     if (!recent) return
     const item = this.protocol.userTextItem([
       '<restored_context>',
@@ -374,7 +483,8 @@ export class RealtimeFrontend {
   }
 
   appendAudio(audio) {
-    this.send(this.protocol.audioAppend(audio), { audio: true })
+    const sent = this.send(this.protocol.audioAppend(audio), { audio: true })
+    if (sent) this.audioDiagnostics?.clientInput(audio)
     this.audioInputStarted = true
   }
 
@@ -406,17 +516,7 @@ export class RealtimeFrontend {
   sendUserText(text, context = {}, { modalities } = {}) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
-    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses) {
-      return Promise.reject(new Error(
-        `${this.provider.label} 不支持文本输入`,
-      ))
-    }
-    return this.enqueueResponse('model', context, async () => {
-      await this.createConversationItem(this.protocol.userTextItem(content), { contextOnly: false })
-      return this.sendResponse(
-        modalities ? { modalities } : undefined,
-      )
-    })
+    return this.sendUserInput([{ type: 'text', text: content }], context, { modalities })
   }
 
   projectUserInput(parts, options = {}) {
@@ -434,6 +534,75 @@ export class RealtimeFrontend {
       : null
   }
 
+  // A receipt confirms service acceptance, not speech or client playback.
+  // Never queue these updates behind a voice response or a waiting tool call.
+  async sendDelegationUpdate(update) {
+    if (!this.capabilities.nativeDelegation || typeof this.protocol.delegationUpdate !== 'function') {
+      throw new Error(`${this.provider.label} 不支持原生任务更新`)
+    }
+    if (!this.ready || this.ws?.readyState !== WebSocket.OPEN) {
+      throw new Error(`${this.provider.label} 连接未就绪，无法回传任务更新`)
+    }
+    if (this.delegationUpdateWaiters.size >= MAX_PENDING_DELEGATION_UPDATES) {
+      throw new Error('待确认的原生任务更新过多')
+    }
+    const payload = this.protocol.delegationUpdate(update)
+    if (!payload) throw new Error('Provider 未生成原生任务更新')
+    const requestId = `${DELEGATION_UPDATE_REQUEST_PREFIX}${randomUUID()}`
+    const startedAt = Date.now()
+    const fields = { provider: this.provider.key, connectionId: this.connectionId,
+      providerSessionId: update.providerSessionId ?? null, taskId: update.taskId ?? null,
+      delegationId: update.delegationId ?? null, updateKind: update.kind,
+      taskRequestId: update.request?.id ?? null, requestKind: update.request?.kind ?? null,
+      requestId, eventType: payload.type }
+    return new Promise((resolve, reject) => {
+      const settle = error => {
+        const waiter = this.delegationUpdateWaiters.get(requestId)
+        if (!waiter) return
+        clearTimeout(waiter.timer)
+        this.delegationUpdateWaiters.delete(requestId)
+        const elapsedMs = Math.max(0, Date.now() - startedAt)
+        if (error) {
+          // Preserve only locally generated receipt correlation on the error.
+          error.requestId = requestId
+          error.eventType = payload.type
+          error.elapsedMs = elapsedMs
+          reject(error)
+        } else {
+          this.diagnose({ event: 'realtime.delegation.update_acknowledged', ...fields, elapsedMs })
+          resolve({ accepted: true })
+        }
+      }
+      const timer = setTimeout(() => settle(new Error('原生任务更新确认超时')), this.delegationUpdateTimeoutMs)
+      this.delegationUpdateWaiters.set(requestId, { timer, settle })
+      try {
+        if (!this.send({ ...payload, event_id: requestId }, { correlate: false })) {
+          settle(new Error('原生任务更新发送失败'))
+        } else {
+          this.diagnose({ event: 'realtime.delegation.update_sent', ...fields })
+        }
+      } catch (error) {
+        settle(error)
+      }
+    })
+  }
+
+  handleDelegationUpdateEvent(event) {
+    if (!this.capabilities.nativeDelegation) return false
+    if (event.type === 'delegation.update.acknowledged') {
+      this.delegationUpdateWaiters.get(event.requestId)?.settle()
+      return true
+    }
+    const requestId = event.type === 'error' ? event.requestId : null
+    if (typeof requestId !== 'string' || !requestId.startsWith(DELEGATION_UPDATE_REQUEST_PREFIX)) return false
+    const error = new Error(realtimeEventErrorMessage(event, '原生任务更新被拒绝'))
+    if (typeof event.error?.code === 'string') error.code = event.error.code
+    error.realtimeEvent = true
+    this.delegationUpdateWaiters.get(requestId)?.settle(error)
+    // Late errors for expired updates must not fail an unrelated voice turn.
+    return true
+  }
+
   async applyUserInput(parts, options = {}) {
     const projection = this.projectUserInput(parts, options)
     if (!projection) return false
@@ -448,10 +617,17 @@ export class RealtimeFrontend {
   }
 
   sendUserInput(parts, context = {}, { modalities } = {}) {
-    if (!this.capabilities.conversationItems || !this.capabilities.clientResponses) {
+    if (this.modelCapabilities?.textInput === false || !this.capabilities.conversationItems
+      || (!this.capabilities.clientResponses && !this.capabilities.automaticUserResponses)) {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持离散文本或文件输入`,
       ))
+    }
+    if (this.capabilities.automaticUserResponses) {
+      // Native services own response scheduling; do not wait for an idle
+      // Realtime slot or create another response after accepting the input.
+      if (!this.ready) return Promise.reject(new Error(`${this.provider.label} 连接未就绪`))
+      return this.applyUserInput(parts, { contextOnly: false })
     }
     return this.enqueueResponse('model', context, async () => {
       if (!await this.applyUserInput(parts, { contextOnly: false })) return false
@@ -462,14 +638,14 @@ export class RealtimeFrontend {
   }
 
   appendUserInputContext(parts, options = {}) {
-    if (!this.capabilities.conversationItems) return Promise.resolve(false)
+    if (!this.capabilities.conversationItems || !this.capabilities.contextOnlyItems) return Promise.resolve(false)
     return this.enqueueAction(() => this.applyUserInput(parts, options))
   }
 
   appendUserContext(text) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
-    if (!this.capabilities.conversationItems) return Promise.resolve(false)
+    if (!this.capabilities.conversationItems || !this.capabilities.contextOnlyItems) return Promise.resolve(false)
     return this.enqueueAction(() => this.createConversationItem(
       this.protocol.userTextItem(content),
     ))
@@ -487,8 +663,16 @@ export class RealtimeFrontend {
     return this.enqueueResponse('agent', context, pending => {
       pending.isCurrent = shouldCreate
       if (shouldCreate && !shouldCreate()) return false
+      // Tool results continue the response that made the calls once.
+      if (afterToolResults && this.capabilities.toolOutputsBeforeResponse && !this.continuationOwed) return false
       return this.sendResponse(response)
     })
+  }
+
+  // Unvoiced results still continue the response that made the calls.
+  continueToolResults(context = {}) {
+    if (!this.capabilities.toolOutputsBeforeResponse) return Promise.resolve({ skipped: true })
+    return this.ensureResponse(context, { afterToolResults: true })
   }
 
   sendFunctionOutput(callId, output, context = {}, {
@@ -496,7 +680,8 @@ export class RealtimeFrontend {
     response,
     shouldRespond,
   } = {}) {
-    if (!this.capabilities.conversationItems) {
+    if (!this.capabilities.conversationItems
+      || (!this.capabilities.clientResponses && !this.capabilities.automaticToolResponses)) {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持 Function Call 结果回注`,
       ))
@@ -511,12 +696,36 @@ export class RealtimeFrontend {
       // This acknowledges delivery, not completion of the ensuing speech.
       return sendOutput().then(() => ({ delivered: true, automatic: true }))
     }
-    if (!createResponse) return this.enqueueAction(sendOutput)
+    // Queued requests wait for this output, so it must not queue behind them.
+    const answered = this.capabilities.toolOutputsBeforeResponse
+      ? this.answerCall(callId, sendOutput)
+      : null
+    if (!createResponse) return answered || this.enqueueAction(sendOutput)
+    // A failure is reported through the response request below.
+    answered?.catch(() => {})
     return this.enqueueResponse('agent', context, async pending => {
       pending.isCurrent = shouldRespond
-      await sendOutput()
+      await (answered || sendOutput())
       return this.sendResponse(response)
     })
+  }
+
+  // Sends a call's output once its response has ended; unknown calls get none.
+  async answerCall(callId, sendOutput) {
+    if (!this.openCalls.has(callId)) return
+    try {
+      await this.whenIdle()
+      if (this.ready) await sendOutput()
+    } finally {
+      if (this.openCalls.delete(callId)) this.resolveIdle()
+    }
+  }
+
+  // A call that failed still gets an output: the service waits for one.
+  failCall(callId, output) {
+    return this.answerCall(callId, () => this.createConversationItem(
+      this.protocol.functionOutputItem(callId, output),
+    ))
   }
 
   createConversationItem(item, { contextOnly = true } = {}) {
@@ -524,6 +733,9 @@ export class RealtimeFrontend {
       return Promise.reject(new Error(
         `${this.provider.label} 不支持创建对话项`,
       ))
+    }
+    if (contextOnly && !this.capabilities.contextOnlyItems && item?.type === 'message') {
+      return Promise.reject(new Error(`${this.provider.label} 不支持静默写入对话项`))
     }
     if (this.capabilities.conversationItemIdEcho) return this.sendConversationItem(item, { contextOnly })
     // Without echoed IDs, only one client-created item may await a receipt.
@@ -575,6 +787,7 @@ export class RealtimeFrontend {
 
   speak(text, origin = 'agent', context = {}, {
     shouldSpeak,
+    speechText,
   } = {}) {
     const content = String(text || '').trim()
     if (!content) return Promise.resolve()
@@ -585,7 +798,7 @@ export class RealtimeFrontend {
       pending.isCurrent = shouldSpeak
       if (shouldSpeak && !shouldSpeak()) return false
       return this.sendResponse(
-        this.provider.buildSpeakResponse(content),
+        this.provider.buildSpeakResponse(content, { speechText }),
       )
     })
   }
@@ -614,6 +827,7 @@ export class RealtimeFrontend {
       route = 'respond',
       injectContext = true,
       instructions = '',
+      speechText,
       allowTools = false,
       contextTiming = 'response',
       shouldRespond,
@@ -637,7 +851,7 @@ export class RealtimeFrontend {
       throw new TypeError(`unsupported AgentDelivery route: ${route}`)
     }
     if (route === 'interrupt') this.cancel()
-    const injection = this.provider.buildResultInjection(content, { allowTools })
+    const injection = this.provider.buildResultInjection(content, { allowTools, origin, speechText })
     const generation = this.responseQueueGeneration
     if (instructions && injection?.response) {
       injection.response.instructions = String(instructions)
@@ -706,18 +920,55 @@ export class RealtimeFrontend {
     // A dialect may need a conversation item instead of transient response
     // instructions. Wait for its acknowledgement before triggering inference.
     const item = this.protocol.responseInstructionsItem?.(response)
+    // Outputs for open calls go first, then these instructions.
+    if (item && this.openCalls.size) {
+      await this.whenCallsAnswered(pending)
+      if (pending.settled) return false
+    }
     if (item) await this.createConversationItem(item)
     // An automatic response may have started while the input/context receipt
     // was in flight. Recheck immediately before sending, not just on enqueue.
     await this.whenIdle()
     if (!this.ready || pending.settled || pending.isCurrent?.() === false) return false
+    const payload = this.protocol.responseCreate(response)
+    if (payload?.type === 'response.create' && this.openCalls.size) {
+      await this.whenCallsAnswered(pending)
+      // Held like a refused request, it never ran: let its gate re-check.
+      if (!this.ready || pending.settled || pending.isCurrent?.({ refused: true }) === false) return false
+    }
     pending.responseRequested = true
-    this.send(this.protocol.responseCreate(response))
+    pending.playbackRequest = Boolean(payload) && payload.type !== 'response.create'
+    this.send(payload)
   }
 
-  cancel() {
+  // Holds a request until every open call has its output, or it settles.
+  async whenCallsAnswered(pending) {
+    while (!pending.settled && (this.openCalls.size || this.gatingResponsesActive())) {
+      await new Promise(resolve => {
+        pending.cancelCallWait = resolve
+        this.idleWaiters.push(resolve)
+      })
+    }
+    pending.cancelCallWait = null
+  }
+
+  cancel({ reason = '', speech = false } = {}) {
+    if (this.capabilities.concurrentVoicePlayback) {
+      // Only playback stops: user speech leaves backend work and queued requests
+      // running; any other cancel also drops them.
+      const userInterruption = reason === 'user_interruption'
+      // The protocol may return a frame that stops the model's speech; the model hears spoken interruptions.
+      this.send(this.protocol.interruptPlayback?.({ stop: !userInterruption, speech: userInterruption && speech }))
+      if (userInterruption) {
+        this.resolveIdle()
+        return
+      }
+    }
     this.responseQueueGeneration += 1
     const cancelledResponseIds = [...this.activeResponses]
+    for (const id of cancelledResponseIds) this.cancelledResponses.add(id)
+    while (this.cancelledResponses.size > 64) this.cancelledResponses.delete(this.cancelledResponses.values().next().value)
+    for (const id of cancelledResponseIds) this.pendingFinalResponses.delete(id)
     const hasResponse = cancelledResponseIds.length
       || this.pendingResponses.some(pending => pending.responseRequested)
       || this.responseSlot.blocked
@@ -743,6 +994,8 @@ export class RealtimeFrontend {
     }
     const recoveryTimer = setTimeout(() => {
       for (const responseId of cancelledResponseIds) {
+        // A playback response stays tracked until its own response.done.
+        if (this.playbackResponses.has(responseId)) continue
         this.activeResponses.delete(responseId)
         this.responseWaiters.delete(responseId)
       }
@@ -774,9 +1027,10 @@ export class RealtimeFrontend {
       if (matches(pending)) this.settlePending(pending, { cancelled: true, phase: 'start' })
     }
     let cancelledActive = false
-    for (const pending of this.responseWaiters.values()) {
+    for (const [id, pending] of this.responseWaiters) {
       if (!matches(pending)) continue
       cancelledActive = true
+      this.pendingFinalResponses.delete(id)
       this.settlePending(pending, {
         cancelled: true,
         phase: 'completion',
@@ -863,11 +1117,19 @@ export class RealtimeFrontend {
   }
 
   handleLifecycle(event) {
+    const callId = event.type === 'response.function_call_arguments.done'
+      ? event.call_id || event.item?.call_id : ''
+    if (callId && this.capabilities.toolOutputsBeforeResponse) {
+      this.openCalls.add(callId)
+      this.toolResponses.set(realtimeResponseId(event), false)
+    }
     if (event.type === 'error'
       && this.provider.classifyError(realtimeEventErrorMessage(event)) === 'no_active_response') {
       // This acknowledges cancellation; it must not reject an unrelated item.
       if (this.responseSlot.phase === 'cancelling') {
+        for (const id of this.activeResponses) this.pendingFinalResponses.delete(id)
         this.activeResponses.clear()
+        this.playbackResponses.clear()
         this.responseWaiters.clear()
         this.responseSlot.release()
         this.resolveIdle()
@@ -912,6 +1174,7 @@ export class RealtimeFrontend {
     }
     if (isResponseActivityEvent(event)) {
       const responseId = realtimeResponseId(event)
+      if (FINAL_TEXT_EVENTS.has(event.type)) this.pendingFinalResponses.delete(responseId)
       if (this.responseSlot.phase === 'cancelling') {
         event.__voiceContext = { suppressed: true }
       } else if (event.type !== 'response.done') {
@@ -944,8 +1207,12 @@ export class RealtimeFrontend {
         if (index >= 0) {
           pending = this.pendingResponses.splice(index, 1)[0]
         }
-      } else {
-        const index = this.pendingResponses.findIndex(item => item.responseRequested)
+      } else if (!(this.capabilities.concurrentVoicePlayback && event.__voiceAutomatic)) {
+        // The model's own speech answers no queued request; a speak request
+        // is answered by playback only.
+        const playback = this.capabilities.concurrentVoicePlayback && Boolean(event.__voicePlayback)
+        const index = this.pendingResponses.findIndex(item => item.responseRequested
+          && (!this.capabilities.concurrentVoicePlayback || Boolean(item.playbackRequest) === playback))
         if (index >= 0) pending = this.pendingResponses.splice(index, 1)[0]
       }
       clearTimeout(pending?.timer)
@@ -954,6 +1221,15 @@ export class RealtimeFrontend {
       if (pending?.isCurrent?.() === false) event.__voiceContext = { ...pending.context, suppressed: true }
       if (id) {
         this.activeResponses.add(id)
+        if (this.capabilities.requiresResponseCreated) {
+          this.pendingFinalResponses.set(id, false)
+          while (this.pendingFinalResponses.size > MAX_PENDING_FINAL_RESPONSES) {
+            this.pendingFinalResponses.delete(this.pendingFinalResponses.keys().next().value)
+          }
+        }
+        if (this.capabilities.concurrentVoicePlayback && event.__voicePlayback) {
+          this.playbackResponses.add(id)
+        }
         if (pending) {
           this.responseWaiters.set(id, pending)
           pending.responseStartedAt = Date.now()
@@ -970,7 +1246,8 @@ export class RealtimeFrontend {
       event.type === 'response.done'
       || event.type === 'error'
     ) {
-      let id = realtimeResponseId(event)
+      const namedId = realtimeResponseId(event)
+      let id = namedId
       let pending = this.responseWaiters.get(id)
       if (
         event.type === 'error'
@@ -978,9 +1255,11 @@ export class RealtimeFrontend {
       ) {
         pending = this.pendingResponses.shift()
       }
+      // An error that names a response belongs to it; only an id-less error
+      // falls back to the sole waiter.
       if (
         event.type === 'error'
-        && !pending && this.responseWaiters.size === 1
+        && !pending && !id && this.responseWaiters.size === 1
       ) {
         const first = this.responseWaiters.entries().next().value
         id = first[0]
@@ -994,6 +1273,7 @@ export class RealtimeFrontend {
       if (
         event.type === 'error'
         && !id && this.activeResponses.size === 1
+        && !this.playbackResponses.has(this.activeResponses.values().next().value)
       ) {
         id = this.activeResponses.values().next().value
         event.response_id = id
@@ -1002,11 +1282,20 @@ export class RealtimeFrontend {
       event.__voiceContext = { ...(pending?.context || {}), ...event.__voiceContext }
       if (id) {
         this.activeResponses.delete(id)
+        this.playbackResponses.delete(id)
         this.responseWaiters.delete(id)
       }
       const status = event.response?.status
       const completed = event.type === 'response.done'
         && !['failed', 'cancelled', 'incomplete'].includes(status)
+      if (completed && this.pendingFinalResponses.has(id)) {
+        this.pendingFinalResponses.set(id, true)
+      } else {
+        this.pendingFinalResponses.delete(id)
+      }
+      // A response that made calls owes a response.create unless one went out.
+      const continued = this.toolResponses.get(namedId)
+      if (this.toolResponses.delete(namedId) && completed && !continued) this.continuationOwed = true
       this.settlePending(pending, completed
         ? { completed: true, responseId: id }
         : { failed: true, responseId: id, status })
@@ -1097,6 +1386,7 @@ export class RealtimeFrontend {
       }
       if (this.capabilities.singleResponseSlot) this.responseSlot.recover()
       else this.send(this.protocol.responseCancel())
+      this.pendingFinalResponses.delete(responseId)
       this.settlePending(pending, {
         timedOut: true,
         phase: 'inactivity',
@@ -1106,6 +1396,7 @@ export class RealtimeFrontend {
         if (this.responseWaiters.get(responseId) !== pending) return
         this.responseWaiters.delete(responseId)
         this.activeResponses.delete(responseId)
+        this.playbackResponses.delete(responseId)
         this.resolveIdle()
       }, 1000)
       recoveryTimer.unref?.()
@@ -1118,6 +1409,7 @@ export class RealtimeFrontend {
     pending.settled = true
     clearTimeout(pending.timer)
     pending.cancelRetryDelay?.()
+    pending.cancelCallWait?.()
     this.retryingResponses.delete(pending)
     pending.resolve(outcome)
     try {
@@ -1152,7 +1444,8 @@ export class RealtimeFrontend {
         this.settlePending(pending, { cancelled: true, phase: 'start' })
         return
       }
-      if (pending.isCurrent?.() === false) {
+      // A refused request never ran: let its gate re-check.
+      if (pending.isCurrent?.({ refused: true }) === false) {
         this.settlePending(pending, { skipped: true, phase: 'superseded' })
         return
       }
@@ -1173,21 +1466,35 @@ export class RealtimeFrontend {
     })
   }
 
+  // Active responses that gate Gateway work: all but voice playback ones.
+  gatingResponsesActive() {
+    if (!this.capabilities.concurrentVoicePlayback) return this.activeResponses.size > 0
+    for (const id of this.activeResponses) if (!this.playbackResponses.has(id)) return true
+    return false
+  }
+
   async whenIdle() {
-    while (this.responseSlot.blocked || this.activeResponses.size) {
+    while (this.responseSlot.blocked || this.gatingResponsesActive()) {
       if (this.responseSlot.blocked) await this.responseSlot.wait()
       else await new Promise(resolve => this.idleWaiters.push(resolve))
     }
   }
 
   resolveIdle() {
-    if (this.activeResponses.size) return
+    if (this.gatingResponsesActive()) return
     while (this.idleWaiters.length) this.idleWaiters.shift()?.()
   }
 
   resetResponses() {
+    for (const waiter of this.delegationUpdateWaiters.values()) waiter.settle(new Error('Realtime 会话已重置'))
     this.responseQueueGeneration += 1
     this.activeResponses.clear()
+    this.cancelledResponses.clear()
+    this.pendingFinalResponses.clear()
+    this.playbackResponses.clear()
+    this.openCalls.clear()
+    this.toolResponses.clear()
+    this.continuationOwed = false
     this.responseSlot.release()
     this.rejectConversationItemWaiters(new Error('Realtime 会话已重置'))
     this.pendingResponses.forEach(item => this.settlePending(item, { cancelled: true }))
@@ -1208,10 +1515,10 @@ export class RealtimeFrontend {
   }
 
   close() {
-    if (this.ws?.readyState === WebSocket.OPEN && this.protocol.sessionClose) {
-      this.send(this.protocol.sessionClose('client_closed'))
-    }
-    this.ws?.close()
+    this.audioDiagnostics?.stop()
+    const closeEvent = this.protocol.sessionClose?.('client_closed')
+    if (this.ws?.readyState === WebSocket.OPEN && closeEvent) this.send(closeEvent)
+    this.ws?.close(1000)
     this.ws = null
     this.ready = false
     this.sessionConfigured = false
@@ -1223,6 +1530,7 @@ export class RealtimeFrontend {
     return sendBoundedWebSocket(this.ws, JSON.stringify(body), {
       ...options,
       onFailure: ({ code, bufferedBytes, messageBytes, limit }) => {
+        this.audioDiagnostics?.sampleBuffer()
         this.ready = false
         this.resetResponses()
         this.diagnose({
@@ -1237,7 +1545,11 @@ export class RealtimeFrontend {
     if (!payload) return
     if (this.ws?.readyState === WebSocket.OPEN) {
       let outgoing = payload
-      if (payload.type === 'response.create' && this.pendingResponses.length) {
+      if (payload.type === 'response.create') {
+        this.continuationOwed = false
+        for (const id of this.toolResponses.keys()) this.toolResponses.set(id, true)
+      }
+      if (payload.type === 'response.create' && options.correlate !== false && this.pendingResponses.length) {
         const pending = this.pendingResponses[this.pendingResponses.length - 1]
         outgoing = this.protocol.correlateResponseCreate(
           payload,
@@ -1256,7 +1568,10 @@ export class RealtimeFrontend {
       }
       const body = this.protocol.encodeOutgoing(outgoing)
       if (body == null) return
-      if (this.sendWireMessage(body, options)) return body
+      if (this.sendWireMessage(body, options)) {
+        if (options.audio) this.audioDiagnostics?.input(outgoing.audio)
+        return body
+      }
     }
   }
 }

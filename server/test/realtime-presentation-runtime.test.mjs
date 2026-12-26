@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { RealtimePresentationRuntime } from '../src/voice/realtime-presentation-runtime.mjs'
 import { RealtimeTurnState } from '../src/voice/realtime-turn-state.mjs'
+import { AnnouncementWindow } from '../src/voice/announcement/announcement-window.mjs'
 
 function harness({
   nonVoiceClient = false,
@@ -9,6 +10,10 @@ function harness({
   terminalToolResponses = [],
   resultSummaryResponses = [],
   perResponseInstructions = false,
+  playbackReceipts = true,
+  announcementWindow = null,
+  responseContextCleanupMs = 60_000,
+  concurrentVoicePlayback = false,
 } = {}) {
   const events = []
   const records = []
@@ -20,7 +25,7 @@ function harness({
   const frontend = {
     ready: true,
     provider: { outputSampleRate: 24000 },
-    capabilities: { perResponseInstructions },
+    capabilities: { perResponseInstructions, concurrentVoicePlayback },
     ensureResponse: async (...args) => calls.push(['ensureResponse', ...args]),
   }
   const terminalResponses = new Set(terminalToolResponses)
@@ -29,7 +34,7 @@ function harness({
     sessionId: 'session-1',
     turns,
     conversationSync: { record: value => records.push(value) },
-    announcementWindow: {
+    announcementWindow: announcementWindow || {
       queueAudio: (...args) => calls.push(['queueAudio', ...args]),
       startPlayback: (...args) => calls.push(['startPlayback', ...args]),
       finishPlayback: (...args) => calls.push(['finishPlayback', ...args]),
@@ -55,13 +60,15 @@ function harness({
     getFrontend: () => frontend,
     getOutputEnabled: () => true,
     getNonVoiceClient: () => nonVoiceClient,
+    getPlaybackReceipts: () => playbackReceipts,
     getResponseTurnCandidate: () => responseTurnCandidate,
     clearResponseCandidate: () => {
       responseTurnCandidate = null
       calls.push(['clearResponseCandidate'])
     },
+    clearResponseWatchdog: () => calls.push(['clearResponseWatchdog']),
     announcementQuietMs: 60_000,
-    responseContextCleanupMs: 60_000,
+    responseContextCleanupMs,
     turnCitations,
   })
   return {
@@ -75,6 +82,110 @@ function harness({
     },
   }
 }
+
+for (const transcriptFirst of [true, false]) {
+  test(`receipt-less audio publishes generated text without claiming playback (transcript first: ${transcriptFirst})`, () => {
+    const window = new AnnouncementWindow()
+    const h = harness({ playbackReceipts: false, announcementWindow: window })
+    h.turns.beginManual('turn-1')
+    window.beginTurn('turn-1')
+    window.endSpeech()
+    deliver(h.runtime, { type: 'response.audio.delta', response_id: 'r', delta: 'AAA=' })
+    deliver(h.runtime, { type: 'response.audio_transcript.delta', response_id: 'r', delta: 'hello' })
+    const context = h.runtime.get('r')
+    assert.equal(context.playbackStarted, false)
+    assert.equal(window.audioResponses.size, 0)
+    assert.equal(window.isBlocked(), true, 'generation still in progress')
+    assert.equal(h.events.find(e => e.type === 'transcript.delta').content, 'hello')
+    const done = () => deliver(h.runtime, { type: 'response.done', response: { id: 'r', status: 'completed' } })
+    const transcript = () => deliver(h.runtime, { type: 'response.audio_transcript.done', response_id: 'r', transcript: 'hello' })
+    if (transcriptFirst) { transcript(); done() } else {
+      done()
+      assert.equal(window.isBlocked(), false)
+      assert.equal(h.runtime.has('r'), true, 'keep the correlation for a late final transcript')
+      h.turns.beginManual('turn-2')
+      transcript()
+    }
+    assert.equal(window.isBlocked(), false)
+    assert.equal(h.runtime.has('r'), false)
+    assert.equal(h.runtime.playbackTurns.size, 0)
+    assert.equal(context.playbackEnded, false)
+    assert.equal(h.records.length, 1)
+    assert.equal(h.records[0].turnId, 'turn-1')
+    assert.equal(h.events.findLast(e => e.type === 'voice.state').state, 'idle')
+    assert.equal(h.events.some(e => e.state === 'speaking'), false)
+    assert.equal(h.calls.some(([name]) => name === 'confirmMany'), false)
+  })
+}
+
+test('receipt-less generation bounds context retention when the final transcript is absent', async () => {
+  const h = harness({ playbackReceipts: false, responseContextCleanupMs: 20 })
+  deliver(h.runtime, { type: 'response.audio.delta', response_id: 'r', delta: 'AAA=' })
+  deliver(h.runtime, { type: 'response.done', response: { id: 'r', status: 'completed' } })
+  deliver(h.runtime, { type: 'response.audio_transcript.delta', response_id: 'r', delta: 'late partial' })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(h.runtime.has('r'), false)
+  assert.equal(h.runtime.playbackTurns.size, 0)
+})
+
+test('receipt-less tool continuation waits for its result but never for audio playback', () => {
+  const window = new AnnouncementWindow()
+  const h = harness({ playbackReceipts: false, announcementWindow: window, resultSummaryResponses: ['r'] })
+  h.turns.beginManual('turn-1')
+  window.beginTurn('turn-1'); window.endSpeech()
+  deliver(h.runtime, { type: 'response.audio.delta', response_id: 'r', delta: 'AAA=' })
+  h.runtime.markFunctionCall('r')
+  deliver(h.runtime, { type: 'response.done', response: { id: 'r', status: 'completed' } })
+  assert.equal(window.isBlocked(), true)
+  assert.equal(h.events.findLast(e => e.type === 'voice.state').state, 'processing')
+  h.runtime.failToolResponse({ responseId: 'r', turnId: 'turn-1' })
+  assert.equal(window.isBlocked(), false)
+  assert.equal(h.events.findLast(e => e.type === 'voice.state').state, 'idle')
+})
+
+for (const mode of ['clear', 'failed', 'cancelled', 'error']) {
+  test(`receipt-less ${mode} suppresses late audio and transcripts`, () => {
+    const h = harness({ playbackReceipts: false })
+    deliver(h.runtime, { type: 'response.audio.delta', response_id: 'r', delta: 'AAA=' })
+    if (mode === 'clear') h.runtime.clearPlayback({ reason: 'user_interruption' })
+    if (mode === 'error') h.runtime.failResponse({ type: 'error', response_id: 'r' })
+    else deliver(h.runtime, { type: 'response.done', response: { id: 'r', status: mode === 'clear' ? 'completed' : mode } })
+    const before = h.events.length
+    deliver(h.runtime, { type: 'response.audio.delta', response_id: 'r', delta: 'AAA=' })
+    deliver(h.runtime, { type: 'response.audio_transcript.done', response_id: 'r', transcript: 'do not revive' })
+    assert.equal(h.events.length, before)
+    assert.equal(h.records.length, 0)
+    assert.equal(h.runtime.get('r').suppressed, true)
+  })
+}
+
+test('failed tool follow-up releases processing but still waits for foreground audio', () => {
+  const { runtime, turns, calls } = harness({ resultSummaryResponses: ['tool-audio'] })
+  turns.beginManual('turn-1')
+  deliver(runtime, { type: 'response.audio.delta', response_id: 'tool-audio', delta: 'AAA=' })
+  runtime.markFunctionCall('tool-audio')
+  deliver(runtime, { type: 'response.done', response: { id: 'tool-audio', status: 'completed' } })
+  runtime.failToolResponse({ responseId: 'tool-audio', turnId: 'turn-1' })
+  assert.equal(runtime.get('tool-audio').awaitsToolFollowUp, false)
+  assert.equal(calls.findLast(call => call[0] === 'responseDone')[1].hasAudio, true)
+  runtime.finishPlayback('tool-audio')
+  assert.equal(calls.findLast(call => call[0] === 'finishPlayback')[2].awaitsToolFollowUp, false)
+})
+
+test('cleared audio ignores late audio and duplicate cancellation receipts', () => {
+  const { runtime, turns, calls, events } = harness()
+  turns.beginManual('turn-1')
+  deliver(runtime, { type: 'response.audio.delta', response_id: 'old-audio', delta: 'AAA=' })
+  runtime.clearPlayback({ reason: 'user_interruption' })
+  const eventCount = events.length
+  const finishCount = calls.filter(call => call[0] === 'finishPlayback').length
+  runtime.cancelPlayback('old-audio', { reason: 'user_interruption' })
+  runtime.startPlayback('old-audio')
+  deliver(runtime, { type: 'response.audio.delta', response_id: 'old-audio', delta: 'AAA=' })
+  assert.equal(events.length, eventCount)
+  assert.equal(calls.filter(call => call[0] === 'finishPlayback').length, finishCount)
+  assert.equal(runtime.get('old-audio').suppressed, true)
+})
 
 test('projects turn citations once on the final assistant transcript', () => {
   const stored = [{
@@ -186,6 +297,23 @@ test('correlates an implicit provider response with the pending voice turn', () 
     setup.calls.some(([name]) => name === 'clearResponseCandidate'),
     true,
   )
+})
+
+test('a voice-only reply of a full-duplex frontend keeps the pending-permission fallback armed', () => {
+  // Without the capability the marker means nothing.
+  for (const concurrentVoicePlayback of [true, false]) {
+    const { runtime, turns, calls, setResponseTurnCandidate } = harness({ concurrentVoicePlayback })
+    const candidate = turns.beginVoice('item-1').context
+    turns.endSpeech()
+    setResponseTurnCandidate(candidate)
+    runtime.begin({ type: 'response.created', response: { id: 'say-1' }, __voicePlayback: true })
+    const clears = () => calls.filter(([name]) => name.startsWith('clearResponse'))
+    assert.deepEqual(turns.committed(), candidate)
+    assert.deepEqual(clears(), [[concurrentVoicePlayback ? 'clearResponseWatchdog' : 'clearResponseCandidate']])
+    // The backend taking the turn settles the candidate as before.
+    runtime.begin({ type: 'response.created', response: { id: 'resp-1' } })
+    assert.deepEqual(clears().at(-1), ['clearResponseCandidate'])
+  }
 })
 
 test('holds audio transcripts until playback starts and records them once', () => {
@@ -414,6 +542,48 @@ test('user interruption confirms an announcement and suppresses late output', ()
     3,
   )
   assert.equal(calls.some(([name]) => name === 'retryMany'), false)
+})
+
+test('a full-duplex frontend confirms an announcement when its response completes', () => {
+  // A full-duplex voice layer plays it under its own id, so no audio ever arrives under the
+  // announcement's; a half-duplex voice client still waits for the announcement's own audio.
+  for (const [concurrentVoicePlayback, settled, never] of [[true, 'confirmMany', 'retryMany'], [false, 'retryMany', 'confirmMany']]) {
+    const { runtime, calls } = harness({ concurrentVoicePlayback })
+    runtime.begin({ type: 'response.created', response: { id: 'response-1' }, __voiceOrigin: 'announcement',
+      __voiceContext: { turnId: 'turn-1', turnGeneration: 1, taskIds: ['work-1'] } })
+    deliver(runtime, { type: 'response.done', response_id: 'response-1', response: { id: 'response-1', status: 'completed' } })
+    assert.deepEqual(calls.find(([name]) => name === settled), [settled, ['work-1']])
+    assert.equal(calls.some(([name]) => name === never), false)
+  }
+  // A due reminder is confirmed the same way.
+  const { runtime, calls } = harness({ concurrentVoicePlayback: true })
+  runtime.begin({ type: 'response.created', response: { id: 'response-1' }, __voiceOrigin: 'gateway-system-event',
+    __voiceContext: { turnId: 'turn-1', turnGeneration: 1, taskIds: ['reminder-1'] } })
+  deliver(runtime, { type: 'response.done', response_id: 'response-1', response: { id: 'response-1', status: 'completed' } })
+  assert.deepEqual(calls.find(([name]) => name === 'confirmMany'), ['confirmMany', ['reminder-1']])
+})
+
+test('a due reminder is confirmed once it plays, or completes for a non-voice client', () => {
+  const confirmed = calls => calls.filter(([name]) => name === 'confirmMany')
+  const reminder = { __voiceOrigin: 'gateway-system-event', __voiceContext: { turnId: 'turn-1', turnGeneration: 1, taskIds: ['reminder-1'] } }
+
+  const voice = harness()
+  deliver(voice.runtime, { type: 'response.audio.delta', response_id: 'response-1', delta: 'audio', ...reminder })
+  assert.deepEqual(confirmed(voice.calls), [])
+  voice.runtime.startPlayback('response-1')
+  assert.deepEqual(confirmed(voice.calls), [['confirmMany', ['reminder-1']]])
+
+  const text = harness({ nonVoiceClient: true })
+  text.runtime.begin({ type: 'response.created', response: { id: 'response-1' }, ...reminder })
+  deliver(text.runtime, { type: 'response.done', response_id: 'response-1', response: { id: 'response-1', status: 'completed' } })
+  assert.deepEqual(confirmed(text.calls), [['confirmMany', ['reminder-1']]])
+
+  // A system event about no task, such as a content rejection, confirms nothing.
+  const notice = harness()
+  deliver(notice.runtime, { type: 'response.audio.delta', response_id: 'response-1', delta: 'audio',
+    __voiceOrigin: 'gateway-system-event', __voiceContext: { turnId: 'turn-1', turnGeneration: 1 } })
+  notice.runtime.startPlayback('response-1')
+  assert.deepEqual(confirmed(notice.calls), [])
 })
 
 test('a provider failure retries an undelivered announcement', () => {

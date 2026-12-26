@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import { configuredComputerModel } from '../../shared/computer-settings.mjs'
 import {
   backendDefinition,
   effectiveBackendPermissionMode,
@@ -9,7 +10,7 @@ import {
   resolveRealtimeFrontendConfiguration,
 } from '../../shared/realtime-provider-catalog.mjs'
 
-import { migrateRealtimeFileEnvironment, mergeRealtimeEnvironment } from '../../shared/realtime-provider-definitions.mjs'
+import { mergeRealtimeEnvironment } from '../../shared/realtime-provider-definitions.mjs'
 
 // Gateway 子进程托管器随包发布（宿主与桌面版共用同一份实现，防漂移）；
 // 本文件只保留桌面特有的环境构建与兼容性检查。
@@ -39,11 +40,11 @@ export function desktopExecutablePath({
   const configured = String(env.PATH || '').split(separator)
   if (platform !== 'darwin') return uniquePath(configured, separator)
   return uniquePath([
+    ...configured,
     env.HOME ? posix.join(env.HOME, '.local/bin') : '',
     env.HOME ? posix.join(env.HOME, '.npm-global/bin') : '',
     '/opt/homebrew/bin',
     '/usr/local/bin',
-    ...configured,
   ], separator)
 }
 
@@ -54,7 +55,10 @@ export function desktopGatewayEnvironment({
   sourceRoot = '',
   platform = process.platform,
 } = {}) {
-  const merged = mergeRealtimeEnvironment(env, migrateRealtimeFileEnvironment(configured))
+  const merged = mergeRealtimeEnvironment(env, configured)
+  // A saved model, including the legacy name, wins over the launch environment.
+  const model = configuredComputerModel(configured)
+  if (model !== undefined) merged.QWEN_AUDIO_COMPUTER_MODEL = model
   // Wake-word capture and inference belong to the Desktop Client. Do not leak
   // that client preference or its model path into the Gateway child process.
   delete merged.QWEN_AUDIO_WAKE_WORD_ENABLED

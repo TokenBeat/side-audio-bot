@@ -1,9 +1,12 @@
+import { computerKeys, computerFields, LEGACY_COMPUTER_MODEL_KEY, readComputerSettings } from '../../shared/computer-settings.mjs'
 import { parseEnv } from 'node:util'
 import {
   backendDefinition,
   normalizeBackendProtocol,
   resolveBackendOwnership,
 } from '../../shared/backend/catalog.mjs'
+import { BAILIAN_REUSE_ENV } from '../../shared/backend/bailian-reuse.mjs'
+import { VOICE_REUSE_ENV, backendVoiceConnection, voiceReuseMarkerFromEnvironment } from '../../shared/backend/voice-reuse.mjs'
 import {
   normalizeOrbSkinId,
   resolveOrbSkinId,
@@ -14,15 +17,17 @@ import {
   normalizeBloubShape,
 } from '../../shared/bloub-catalog.mjs'
 import {
-  normalizeRealtimeProvider,
   assertRealtimeFrontendModel,
   resolveRealtimeFrontendConfiguration,
 } from '../../shared/realtime-provider-catalog.mjs'
 import {
-  REALTIME_PROVIDERS, REALTIME_SETTING_FIELDS,
-  migrateRealtimeFileEnvironment, realtimeRuntimeEnvironment, realtimeSettingsValues, realtimeSettingsFromEnvironment, mergeRealtimeEnvironment,
+  REALTIME_SETTING_FIELDS,
+  realtimeRuntimeEnvironment, realtimeSettingsValues, realtimeSettingsFromEnvironment, mergeRealtimeEnvironment, mergeRealtimeSettings,
 } from '../../shared/realtime-provider-definitions.mjs'
 import { normalizeDesktopLanguage } from './i18n.mjs'
+import { BUILTIN_REALTIME_MODEL_CATALOGS } from '../../shared/realtime-model-catalog.mjs'
+
+const BACKEND_NATIVE_PREFERENCES_ENV = 'QWEN_AUDIO_AGENT_BACKEND_NATIVE_PREFERENCES'
 
 const DEFAULTS = {
   gatewayUrl: 'http://127.0.0.1:3101',
@@ -35,10 +40,13 @@ const DEFAULTS = {
   orbBloubFixedShape: false,
   autoHideSeconds: 60,
   wakeShortcut: 'CommandOrControl+Shift+Space',
+  micToggleShortcut: 'CommandOrControl+Shift+M',
   wakeWordEnabled: false,
   ...realtimeSettingsValues(),
   agentProtocol: 'none',
   backendModel: '',
+  backendVoiceReuse: '',
+  backendNativePreferences: '',
   backendOwnership: 'owned',
   backendUrl: '',
   backendCredential: '',
@@ -57,6 +65,7 @@ const CLIENT_SETTING_KEYS = {
   orbBloubFixedShape: 'QWEN_AUDIO_ORB_BLOUB_FIXED_SHAPE',
   autoHideSeconds: 'QWEN_AUDIO_DESKTOP_AUTO_HIDE_SECONDS',
   wakeShortcut: 'QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT',
+  micToggleShortcut: 'QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT',
   wakeWordEnabled: 'QWEN_AUDIO_WAKE_WORD_ENABLED',
   language: 'QWEN_AUDIO_DESKTOP_LANGUAGE',
 }
@@ -69,15 +78,23 @@ export function clientSettingsPatch(settings) {
 }
 
 const SETTING_KEYS = {
+  ...computerKeys,
   ...CLIENT_SETTING_KEYS,
   agentProtocol: 'AGENT_PROTOCOL',
   backendModel: 'QWEN_AUDIO_AGENT_BACKEND_MODEL',
+  backendVoiceReuse: VOICE_REUSE_ENV,
+  backendNativePreferences: BACKEND_NATIVE_PREFERENCES_ENV,
   backendOwnership: 'QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP',
   nodePath: 'QWEN_AUDIO_AGENT_NODE_PATH',
 }
 
 function configured(values, key, fallback) {
   return Object.hasOwn(values, key) ? values[key] : fallback
+}
+
+function cleanBackendNativePreferences(value) {
+  const ids = String(value || '').split(',').map(id => id.trim())
+  return [...new Set(ids.filter(id => backendDefinition(id)?.id === id))].sort().join(',')
 }
 
 function cleanUrl(value, fallback, label = '地址') {
@@ -98,17 +115,22 @@ function cleanRealtimeUrl(value, fallback, label = '服务地址') {
   return text.replace(/\/+$/, '')
 }
 
-function cleanBackendUrl(value, label = '后台服务地址') {
+function cleanBackendUrl(value, label = '后台服务地址', protocols = ['http:', 'https:', 'ws:', 'wss:']) {
   const text = String(value || '').trim()
   if (!text) return ''
   const url = new URL(text)
-  if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) {
+  if (!protocols.includes(url.protocol)) {
+    if (!protocols.includes('ws:')) throw new Error('模型 API 地址只支持 HTTP 或 HTTPS')
     throw new Error(`${label}只支持 HTTP、HTTPS、WS 或 WSS`)
   }
   if (url.username || url.password) {
     throw new Error(`${label}不能包含用户名或密码，请使用独立的访问令牌`)
   }
   return text.replace(/\/+$/, '')
+}
+
+function backendCredentialEnvironment(backend) {
+  return backend?.credentialEnvironment || backend?.externalService?.credentialEnvironment
 }
 
 function cleanAgentProtocol(value) {
@@ -129,10 +151,10 @@ function cleanAutoHideSeconds(value) {
   return seconds
 }
 
-function cleanWakeShortcut(value) {
-  const shortcut = String(value || DEFAULTS.wakeShortcut).trim()
+function cleanShortcut(value, fallback) {
+  const shortcut = String(value || fallback).trim()
   if (shortcut === 'CommandOrControl+Space') {
-    return DEFAULTS.wakeShortcut
+    return fallback
   }
   const parts = shortcut.split('+')
   const key = parts.pop() || ''
@@ -151,7 +173,7 @@ function cleanWakeShortcut(value) {
     modifiers.has('CommandOrControl') || modifiers.has('Alt')
   )
   if (!validModifiers || !validKey || (!functionKey && !hasCommandModifier)) {
-    return DEFAULTS.wakeShortcut
+    return fallback
   }
   return [
     modifiers.has('CommandOrControl') ? 'CommandOrControl' : '',
@@ -159,6 +181,14 @@ function cleanWakeShortcut(value) {
     modifiers.has('Shift') ? 'Shift' : '',
     key,
   ].filter(Boolean).join('+')
+}
+
+function cleanWakeShortcut(value) {
+  return cleanShortcut(value, DEFAULTS.wakeShortcut)
+}
+
+function cleanMicToggleShortcut(value) {
+  return cleanShortcut(value, DEFAULTS.micToggleShortcut)
 }
 
 function encoded(value) {
@@ -177,40 +207,43 @@ function encoded(value) {
   throw new TypeError('设置值包含无法保存的换行、控制字符或引号组合')
 }
 
-function parseRealtimeSettings(values, fallback, realtimeProvider, drafts) {
-  return realtimeSettingsFromEnvironment({
-    ...mergeRealtimeEnvironment(fallback, values),
-    QWEN_AUDIO_REALTIME_PROVIDER: realtimeProvider,
-  }, drafts)
+function parseRealtimeSettings(values, fallback) {
+  return realtimeSettingsFromEnvironment(mergeRealtimeEnvironment(fallback, values))
 }
 
 export function hasRealtimeSettingsPatch(settings) {
   return REALTIME_SETTING_FIELDS.some(field => settings[field] !== undefined)
 }
 
-function normalizeRealtimeSettings(settings, realtimeProvider) {
+function normalizeRealtimeSettings(settings) {
   const values = realtimeSettingsValues(settings)
-  for (const provider of REALTIME_PROVIDERS) {
-    for (const field of provider.settings) {
-      const active = provider.key === realtimeProvider
-      const value = values[field.key].trim() || field.default || (active ? field.activeDefault : '') || ''
-      // Inactive providers retain their drafts but cannot block applying the
-      // selected provider. The active endpoint is validated at the IPC boundary.
-      values[field.key] = active && field.type === 'url'
-        ? cleanRealtimeUrl(value, '') : value
-    }
-  }
-  return { ...values, realtimeProvider }
+  return { ...values, realtimeUrl: cleanRealtimeUrl(values.realtimeUrl, '') }
 }
 
-export function parseSettings(content = '', fallback = {}, realtimeDrafts = {}) {
-  const values = migrateRealtimeFileEnvironment(parseEnv(content))
+// Provider and model changes share the connection migration rules used by
+// environment loading and the settings form.
+export function mergeSettingsPatch(current = {}, patch = {}) {
+  return {
+    ...current,
+    ...patch,
+    ...mergeRealtimeSettings(current, patch),
+  }
+}
+
+export function parseSettings(content = '', fallback = {}) {
+  const values = parseEnv(content)
   const agentProtocol = cleanAgentProtocol(configured(
     values,
     'AGENT_PROTOCOL',
     fallback.AGENT_PROTOCOL || DEFAULTS.agentProtocol,
   ))
   const backend = backendDefinition(agentProtocol)
+  const backendVoiceReuse = voiceReuseMarkerFromEnvironment({ ...fallback, ...values })
+  // Existing installs already using their backend's own configuration keep that choice.
+  const backendNativePreferences = cleanBackendNativePreferences(configured(
+    values, BACKEND_NATIVE_PREFERENCES_ENV,
+    fallback[BACKEND_NATIVE_PREFERENCES_ENV] ?? (backendVoiceReuse ? '' : agentProtocol),
+  ))
   const backendUrl = backend?.baseUrlEnvironment
     ? String(configured(
       values,
@@ -228,7 +261,7 @@ export function parseSettings(content = '', fallback = {}, realtimeDrafts = {}) 
       ),
     })
     : DEFAULTS.backendOwnership
-  const credentialEnvironment = backend?.externalService?.credentialEnvironment
+  const credentialEnvironment = backendCredentialEnvironment(backend)
   const backendCredential = credentialEnvironment
     ? String(configured(
       values,
@@ -236,11 +269,6 @@ export function parseSettings(content = '', fallback = {}, realtimeDrafts = {}) 
       fallback[credentialEnvironment] || '',
     ) || '').trim()
     : ''
-  const realtimeProvider = normalizeRealtimeProvider(configured(
-    values,
-    'QWEN_AUDIO_REALTIME_PROVIDER',
-    fallback.QWEN_AUDIO_REALTIME_PROVIDER || realtimeDrafts.realtimeProvider || DEFAULTS.realtimeProvider,
-  ))
   const configuredOrbStyle = configured(
     values,
     'QWEN_AUDIO_ORB_STYLE',
@@ -277,6 +305,7 @@ export function parseSettings(content = '', fallback = {}, realtimeDrafts = {}) 
     fallback.QWEN_AUDIO_ORB_BLOUB_FIXED_SHAPE ?? false,
   )
   return {
+    ...readComputerSettings(values, fallback),
     gatewayUrl: configured(
       values,
       'QWEN_AUDIO_AGENT_URL',
@@ -311,6 +340,11 @@ export function parseSettings(content = '', fallback = {}, realtimeDrafts = {}) 
       'QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT',
       fallback.QWEN_AUDIO_DESKTOP_WAKE_SHORTCUT ?? DEFAULTS.wakeShortcut,
     )),
+    micToggleShortcut: cleanMicToggleShortcut(configured(
+      values,
+      'QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT',
+      fallback.QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT ?? DEFAULTS.micToggleShortcut,
+    )),
     wakeWordEnabled: String(
       configured(
         values,
@@ -318,13 +352,15 @@ export function parseSettings(content = '', fallback = {}, realtimeDrafts = {}) 
         fallback.QWEN_AUDIO_WAKE_WORD_ENABLED || '',
       ),
     ).toLowerCase() === 'true',
-    ...parseRealtimeSettings(values, fallback, realtimeProvider, realtimeDrafts),
+    ...parseRealtimeSettings(values, fallback),
     agentProtocol,
     backendModel: String(configured(
       values,
       'QWEN_AUDIO_AGENT_BACKEND_MODEL',
       fallback.QWEN_AUDIO_AGENT_BACKEND_MODEL || DEFAULTS.backendModel,
     ) || '').trim(),
+    backendVoiceReuse,
+    backendNativePreferences,
     backendOwnership,
     backendUrl,
     backendCredential,
@@ -342,15 +378,13 @@ export function parseSettings(content = '', fallback = {}, realtimeDrafts = {}) 
 }
 
 export function normalizeSettings(settings = {}) {
-  const realtimeProvider = normalizeRealtimeProvider(
-    settings.realtimeProvider ?? DEFAULTS.realtimeProvider,
-  )
   const agentProtocol = cleanAgentProtocol(
     settings.agentProtocol ?? DEFAULTS.agentProtocol,
   )
   const backend = backendDefinition(agentProtocol)
   const backendUrl = backend?.baseUrlEnvironment
-    ? cleanBackendUrl(settings.backendUrl ?? DEFAULTS.backendUrl)
+    ? cleanBackendUrl(settings.backendUrl ?? DEFAULTS.backendUrl, undefined,
+      agentProtocol === 'llm' ? ['http:', 'https:'] : undefined)
     : ''
   const backendOwnership = backend
     ? resolveBackendOwnership(agentProtocol, {
@@ -362,7 +396,11 @@ export function normalizeSettings(settings = {}) {
   if (backendOwnership === 'external' && !backendUrl) {
     throw new Error('请填写外部后台服务地址')
   }
+  const realtime = normalizeRealtimeSettings(settings)
+  const reuse = settings.backendVoiceReuse
+  const backendNativePreferences = cleanBackendNativePreferences(settings.backendNativePreferences)
   return {
+    ...computerFields(settings),
     gatewayUrl: cleanUrl(
       settings.gatewayUrl,
       DEFAULTS.gatewayUrl,
@@ -389,15 +427,22 @@ export function normalizeSettings(settings = {}) {
     wakeShortcut: cleanWakeShortcut(
       settings.wakeShortcut ?? DEFAULTS.wakeShortcut,
     ),
+    micToggleShortcut: cleanMicToggleShortcut(
+      settings.micToggleShortcut ?? DEFAULTS.micToggleShortcut,
+    ),
     wakeWordEnabled: Boolean(settings.wakeWordEnabled),
-    ...normalizeRealtimeSettings(settings, realtimeProvider),
+    ...realtime,
     agentProtocol,
     backendModel: String(
       settings.backendModel ?? DEFAULTS.backendModel,
     ).trim(),
+    backendVoiceReuse: reuse === `${agentProtocol}:${realtime.realtimeProvider}` && backendOwnership === 'owned'
+      && !backendNativePreferences.split(',').includes(agentProtocol)
+      ? reuse : '',
+    backendNativePreferences,
     backendOwnership,
     backendUrl,
-    backendCredential: backend?.externalService?.credentialEnvironment
+    backendCredential: backendCredentialEnvironment(backend)
       ? String(settings.backendCredential ?? DEFAULTS.backendCredential).trim()
       : '',
     nodePath: String(
@@ -407,18 +452,32 @@ export function normalizeSettings(settings = {}) {
   }
 }
 
-export function realtimeSettingsConfiguration(settings = {}) {
-  return resolveRealtimeFrontendConfiguration(realtimeRuntimeEnvironment(settings))
+export function realtimeSettingsConfiguration(settings = {}, modelCatalogs = BUILTIN_REALTIME_MODEL_CATALOGS) {
+  return resolveRealtimeFrontendConfiguration(realtimeRuntimeEnvironment(settings), { modelCatalogs })
 }
 
-export function realtimeSettingsConfigured(settings = {}) {
+export function realtimeSettingsConfigured(settings = {}, modelCatalogs) {
   try {
-    const frontend = realtimeSettingsConfiguration(settings)
+    const frontend = realtimeSettingsConfiguration(settings, modelCatalogs)
     assertRealtimeFrontendModel(frontend.active)
     return frontend.active.configured && Boolean(cleanRealtimeUrl(frontend.active.endpoint, ''))
   } catch {
     return false
   }
+}
+
+export function validateBackendVoiceReuse(settings) {
+  if (!settings.backendVoiceReuse) return
+  const model = settings.backendModel?.trim()
+  if (!model || model.toLowerCase() === 'auto'
+    || backendVoiceConnection(settings.agentProtocol, settings)?.marker !== settings.backendVoiceReuse) {
+    throw new Error('复用语音服务需要兼容的语音 API Key 和后台模型。')
+  }
+}
+
+export function realtimeSettingsChanged(previous, next, modelCatalogs, runningSignature = '') {
+  const before = runningSignature || realtimeSettingsConfiguration(previous, modelCatalogs).active.signature
+  return before !== realtimeSettingsConfiguration(next, modelCatalogs).active.signature
 }
 
 // Applies a just-saved settings patch to a live environment, mirroring the
@@ -428,7 +487,8 @@ export function realtimeSettingsConfigured(settings = {}) {
 // would look ignored until the app itself restarts.
 export function applySettingsEnvironment(settings = {}, env = process.env) {
   const realtimeChanged = hasRealtimeSettingsPatch(settings)
-  const normalized = normalizeSettings(realtimeChanged ? { ...parseSettings('', env), ...settings } : settings)
+  const normalized = normalizeSettings(realtimeChanged || settings.backendVoiceReuse !== undefined
+    ? mergeSettingsPatch(parseSettings('', env), settings) : settings)
   const backend = backendDefinition(normalized.agentProtocol)
   const entries = Object.entries(SETTING_KEYS)
     .filter(([field]) => settings[field] !== undefined)
@@ -436,19 +496,20 @@ export function applySettingsEnvironment(settings = {}, env = process.env) {
   if (settings.backendUrl !== undefined && backend?.baseUrlEnvironment) {
     entries.push([backend.baseUrlEnvironment, normalized.backendUrl])
   }
-  const credentialEnvironment = backend?.externalService?.credentialEnvironment
+  const credentialEnvironment = backendCredentialEnvironment(backend)
   if (settings.backendCredential !== undefined && credentialEnvironment) {
     entries.push([credentialEnvironment, normalized.backendCredential])
   }
+  if (settings.backendVoiceReuse !== undefined) delete env[BAILIAN_REUSE_ENV]
+  if (settings.computerModel !== undefined) delete env[LEGACY_COMPUTER_MODEL_KEY]
   for (const [key, value] of entries) {
     const text = String(value ?? '')
     // A cleared value releases the slot so runtime defaults apply again,
     // instead of pinning the stale override forever.
-    if (text === '') delete env[key]
+    if (text === '' && key !== VOICE_REUSE_ENV && key !== BACKEND_NATIVE_PREFERENCES_ENV) delete env[key]
     else env[key] = text
   }
   if (realtimeChanged) {
-    delete env.QWEN_AUDIO_REALTIME_API_KEY
     delete env.QWEN_AUDIO_REALTIME_ENDPOINT
     Object.assign(env, realtimeRuntimeEnvironment(normalized))
   }
@@ -457,13 +518,13 @@ export function applySettingsEnvironment(settings = {}, env = process.env) {
 
 // The form is unified; persistence is not. Gateway settings and client
 // preferences use separate files without duplicating validation or schemas.
-export function updateSettingsContent(content = '', settings = {}, { scope = 'all', realtimeDrafts = {} } = {}) {
+export function updateSettingsContent(content = '', settings = {}, { scope = 'all', effectiveSettings = {} } = {}) {
   if (!['all', 'gateway', 'client'].includes(scope)) throw new TypeError('invalid settings scope')
   const accepts = key => scope === 'all'
     || (scope === 'client') === CLIENT_ENVIRONMENT_KEYS.has(key)
   const realtimeChanged = scope !== 'client' && hasRealtimeSettingsPatch(settings)
-  const normalized = normalizeSettings(realtimeChanged
-    ? { ...parseSettings(content, {}, realtimeDrafts), ...realtimeDrafts, ...settings }
+  const normalized = normalizeSettings(realtimeChanged || settings.backendVoiceReuse !== undefined
+    ? mergeSettingsPatch({ ...parseSettings(content), ...effectiveSettings }, settings)
     : settings)
   const values = Object.fromEntries(
     Object.entries(SETTING_KEYS)
@@ -480,7 +541,7 @@ export function updateSettingsContent(content = '', settings = {}, { scope = 'al
   if (scope !== 'client' && settings.backendUrl !== undefined && backend?.baseUrlEnvironment) {
     values[backend.baseUrlEnvironment] = encoded(normalized.backendUrl)
   }
-  const credentialEnvironment = backend?.externalService?.credentialEnvironment
+  const credentialEnvironment = backendCredentialEnvironment(backend)
   if (scope !== 'client' && settings.backendCredential !== undefined && credentialEnvironment) {
     values[credentialEnvironment] = encoded(normalized.backendCredential)
   }
@@ -496,8 +557,9 @@ export function updateSettingsContent(content = '', settings = {}, { scope = 'al
     'QWEN_AUDIO_SLEEP_TIMEOUT_SECONDS',
     'QWEN_AUDIO_DESKTOP_AUTO_SLEEP_SECONDS',
   ])
+  if (settings.backendVoiceReuse !== undefined) removed.add(BAILIAN_REUSE_ENV)
+  if (settings.computerModel !== undefined) removed.add(LEGACY_COMPUTER_MODEL_KEY)
   if (realtimeChanged) {
-    removed.add('QWEN_AUDIO_REALTIME_API_KEY')
     removed.add('QWEN_AUDIO_REALTIME_ENDPOINT')
   }
   const seen = new Set()

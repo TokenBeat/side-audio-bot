@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto'
 import {
   DEFAULT_DASHSCOPE_REALTIME_MODEL,
+  BUILTIN_REALTIME_MODEL_CATALOGS,
   resolveDashScopeRealtimeModelProfile,
   realtimeModelCatalog,
+  resolveRealtimeModelProfile,
 } from './realtime-model-catalog.mjs'
 
 export {
+  DASHSCOPE_AUDIO_30_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL,
+  DASHSCOPE_AUDIO_31_LIVE_MODEL,
   DASHSCOPE_AUDIO_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_38_FLASH_REALTIME_MODEL,
   DASHSCOPE_OMNI_FLASH_REALTIME_MODEL,
@@ -13,9 +19,11 @@ export {
   DASHSCOPE_REALTIME_MODEL_PROFILES,
   DEFAULT_DASHSCOPE_REALTIME_MODEL,
   DEFAULT_DASHSCOPE_REALTIME_VOICE,
-  DEFAULT_GPT_LIVE_REALTIME_MODEL,
+  DEFAULT_OPENAI_REALTIME_MODEL,
+  DEFAULT_GPT_LIVE_1_REALTIME_MODEL,
   DEFAULT_GOOGLE_LIVE_REALTIME_MODEL,
   DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_MODEL,
+  DOUBAO_SEED_REALTIME_MODEL,
   DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_VOICE,
   DEFAULT_STEPFUN_REALTIME_MODEL,
   realtimeModelCatalog,
@@ -34,7 +42,8 @@ import {
 export {
   DEFAULT_REALTIME_PROVIDER,
   DEFAULT_DASHSCOPE_REALTIME_URL,
-  DEFAULT_GPT_LIVE_REALTIME_URL,
+  DEFAULT_OPENAI_REALTIME_URL,
+  DEFAULT_GPT_LIVE_1_REALTIME_URL,
   DEFAULT_GOOGLE_LIVE_REALTIME_URL,
   DEFAULT_DOUBAO_SEEDUPLEX_REALTIME_URL,
   DEFAULT_STEPFUN_REALTIME_URL,
@@ -71,7 +80,7 @@ export function resolveDashScopeRealtimeVoiceOverride(
     QWEN_AUDIO_REALTIME_PROVIDER: 'dashscope',
     QWEN_AUDIO_REALTIME_MODEL: model,
   })
-  return family === 'audio' ? settings.audioRealtimeVoice : settings.omniRealtimeVoice
+  return settings.realtimeVoice
 }
 
 export function realtimeProviderNames() {
@@ -99,17 +108,17 @@ export function realtimeProviderDefinition(value) {
 
 export function assertRealtimeFrontendModel(active) {
   const catalog = realtimeModelCatalog(active.provider)
-  if (catalog && !catalog.profiles.some(profile => profile.id === active.model)) {
-    throw new Error(`${catalog.environment}=${active.model} 不属于 ${active.provider}；请为当前 Provider 选择正确的模型`)
+  const profile = active.modelProfile || resolveRealtimeModelProfile(active.model, active.provider)
+  if (catalog && (profile.id !== active.model || profile.family === 'unknown')) {
+    throw new Error(`${catalog.environment}=${active.model} 不属于 ${active.provider} 支持的模型；请选择列表中的模型，或升级框架以获取新模型支持`)
   }
 }
 
-export function resolveRealtimeFrontendConfiguration(env = process.env) {
+export function resolveRealtimeFrontendConfiguration(env = process.env, {
+  modelCatalogs = BUILTIN_REALTIME_MODEL_CATALOGS,
+} = {}) {
   const provider = normalizeRealtimeProvider(env.QWEN_AUDIO_REALTIME_PROVIDER)
-  const settings = realtimeSettingsFromEnvironment({
-    ...env,
-    QWEN_AUDIO_REALTIME_PROVIDER: provider,
-  })
+  const settings = realtimeSettingsFromEnvironment(env)
   const connection = realtimeSettingsConnection(settings)
   const runtime = realtimeRuntimeEnvironment(settings)
   const endpoint = withoutTrailing(connection.endpoint, /[/?]+$/)
@@ -121,16 +130,19 @@ export function resolveRealtimeFrontendConfiguration(env = process.env) {
   const environmentAliases = PROVIDERS[provider].settings
     .find(field => field.key === required.field).environment
     .filter(key => key !== required.key)
-  const identity = { provider, endpoint, model, voice, credential }
+  const modelProfile = model ? resolveRealtimeModelProfile(model, provider, modelCatalogs) : null
+  const identity = { provider, endpoint, model, voice, credential, modelProfile }
   const signature = createHash('sha256')
     .update(JSON.stringify(identity))
     .digest('hex')
   const active = Object.freeze({
     provider,
+    adapter: modelProfile ? modelProfile.adapter : provider,
     label: PROVIDERS[provider].label,
     configured,
     endpoint,
     model: model || null,
+    modelProfile,
     voice,
     credentialConfigured: Boolean(credential),
     requiredConfiguration: PROVIDERS[provider].requiredConfiguration,
@@ -140,6 +152,7 @@ export function resolveRealtimeFrontendConfiguration(env = process.env) {
   return {
     active,
     credential,
+    modelCatalogs,
     missingConfigurationMessage: `缺少 ${PROVIDERS[provider].requiredConfiguration.key}`
       + (environmentAliases.length ? `（也支持 ${environmentAliases.join('、')}）` : '')
       + '。请运行 qwenaudio config 查看配置文件位置。',

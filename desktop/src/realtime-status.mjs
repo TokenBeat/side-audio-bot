@@ -1,4 +1,5 @@
 import { realtimeModelCatalog, resolveRealtimeModelProfile } from '../../shared/realtime-model-catalog.mjs'
+import { compactRealtimeModelLabel } from '../../shared/realtime-models/profile.mjs'
 import { REALTIME_PROVIDERS, DEFAULT_REALTIME_PROVIDER } from '../../shared/realtime-provider-definitions.mjs'
 
 export function gatewayStatusLabel(value) {
@@ -11,29 +12,37 @@ export function gatewayStatusLabel(value) {
   }
 }
 
+function realtimeProviderDefinition(provider) {
+  const key = String(provider || DEFAULT_REALTIME_PROVIDER).trim().toLowerCase()
+  return REALTIME_PROVIDERS.find(item => item.key === key || item.aliases.includes(key))
+}
+
 export function realtimeStatusLabel(provider) {
-  const definition = REALTIME_PROVIDERS.find(item => item.key === (provider || DEFAULT_REALTIME_PROVIDER))
+  const definition = realtimeProviderDefinition(provider)
   return definition?.displayLabel || definition?.label || provider
 }
 
-export function realtimeModelStatusLabel(model, provider = 'dashscope') {
+export function realtimeModelStatusLabel(model, provider = 'dashscope', runtimeProfile) {
   const value = String(model || '').trim()
   if (!value) return ''
-  const profile = resolveRealtimeModelProfile(value, provider)
-  return profile.family === 'unknown'
+  const definition = realtimeProviderDefinition(provider)
+  const profile = runtimeProfile?.id === value && typeof runtimeProfile.label === 'string' && runtimeProfile.label.trim()
+    ? runtimeProfile : resolveRealtimeModelProfile(value, definition?.key || provider)
+  return profile.family === 'unknown' || definition?.key === 'openai'
     ? profile.label
-    : profile.label.replace(/\s+Realtime\b/i, '')
+    : compactRealtimeModelLabel(profile.label)
 }
 
-export function realtimeRuntimeLabel(provider, model) {
-  const definition = REALTIME_PROVIDERS.find(item => item.key === provider)
+export function realtimeRuntimeLabel(provider, model, runtimeProfile) {
+  const definition = realtimeProviderDefinition(provider)
   if (definition?.modelLabel) return definition.modelLabel
-  if (!realtimeModelCatalog(provider)) return realtimeStatusLabel(provider)
-  return realtimeModelStatusLabel(model, provider) || realtimeStatusLabel(provider)
+  if (!realtimeModelCatalog(definition?.key || provider)) return realtimeStatusLabel(provider)
+  return realtimeModelStatusLabel(model, provider, runtimeProfile) || realtimeStatusLabel(provider)
 }
 
 export function realtimeModelRuntimeStatus(health, expectedModel = '') {
-  if (health?.realtimeProvider && !realtimeModelCatalog(health.realtimeProvider)) {
+  const provider = realtimeProviderDefinition(health?.realtimeProvider)?.key || health?.realtimeProvider
+  if (health?.realtimeProvider && !realtimeModelCatalog(provider)) {
     return { label: '', mismatch: false }
   }
   const actualModel = String(
@@ -41,7 +50,7 @@ export function realtimeModelRuntimeStatus(health, expectedModel = '') {
   ).trim()
   const expected = String(expectedModel || '').trim()
   return {
-    label: realtimeModelStatusLabel(actualModel, health?.realtimeProvider),
+    label: realtimeModelStatusLabel(actualModel, health?.realtimeProvider, health?.realtimeModelProfile),
     mismatch: Boolean(expected && actualModel && expected !== actualModel),
   }
 }

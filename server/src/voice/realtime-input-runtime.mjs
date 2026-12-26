@@ -14,6 +14,7 @@ const PROVIDER_INPUT_EVENTS = new Set([
   'input_audio_buffer.speech_stopped',
   'input_audio_buffer.committed',
   'conversation.item.ambient_audio_transcription.completed',
+  'conversation.item.input_audio_transcription.started',
   'conversation.item.input_audio_transcription.delta',
   'conversation.item.input_audio_transcription.text',
   'conversation.item.input_audio_transcription.completed',
@@ -40,6 +41,7 @@ export class RealtimeInputRuntime {
     send,
     getFrontend,
     ensureFrontend,
+    submitUserInput,
     clearResponseCandidate,
     expectResponseFor,
     shouldEnsurePermissionResponse,
@@ -60,6 +62,7 @@ export class RealtimeInputRuntime {
     this.send = send
     this.getFrontend = getFrontend
     this.ensureFrontend = ensureFrontend
+    this.submitUserInput = submitUserInput || ((parts, context) => this.getFrontend().sendUserInput(parts, context))
     this.clearResponseCandidate = clearResponseCandidate
     this.expectResponseFor = expectResponseFor
     this.shouldEnsurePermissionResponse = shouldEnsurePermissionResponse
@@ -85,6 +88,8 @@ export class RealtimeInputRuntime {
       this.#commitAudio(event)
     } else if (event.type === 'conversation.item.ambient_audio_transcription.completed') {
       this.turns.completeInput(event.item_id)
+    } else if (event.type === 'conversation.item.input_audio_transcription.started') {
+      this.#startTranscript(event)
     } else if (
       event.type === 'conversation.item.input_audio_transcription.delta'
       || event.type === 'conversation.item.input_audio_transcription.text'
@@ -114,10 +119,7 @@ export class RealtimeInputRuntime {
     })
     this.announcementWindow.beginTurn(started.context.turnId)
     this.announcements.dismissActive()
-    this.send({
-      type: GatewayServerEvent.PLAYBACK_CLEAR,
-      reason: 'user_interruption',
-    })
+    this.#clearPlaybackForInterruption()
     this.send({
       type: GatewayServerEvent.TURN_STARTED,
       turnId: started.context.turnId,
@@ -127,7 +129,29 @@ export class RealtimeInputRuntime {
       state: 'listening',
       turnId: started.context.turnId,
     })
-    this.getFrontend()?.cancel()
+    if (!event.providerHandlesInterruption) {
+      this.getFrontend()?.cancel({ reason: 'user_interruption', speech: true })
+    }
+  }
+
+  // A frontend whose model finishes the speech it already generated keeps playing.
+  #clearPlaybackForInterruption() {
+    if (this.getFrontend()?.capabilities?.interruptionPlaysOut) return
+    this.send({
+      type: GatewayServerEvent.PLAYBACK_CLEAR,
+      reason: 'user_interruption',
+    })
+  }
+
+  #startTranscript(event) {
+    const started = this.turns.beginVoice(event.item_id)
+    if (!started.accepted) return
+    // Some providers deliver transcription without a VAD start. Associate
+    // the text with a voice turn without interrupting ongoing playback.
+    this.turns.endSpeech()
+    this.turns.commit(started.context)
+    this.clearResponseCandidate()
+    this.send({ type: GatewayServerEvent.TURN_STARTED, turnId: started.context.turnId })
   }
 
   #stopSpeech(event) {
@@ -148,6 +172,8 @@ export class RealtimeInputRuntime {
     this.announcementWindow.endSpeech()
     if (event.reason === 'turn_invalid') {
       this.turns.invalidateInput(event.item_id)
+      this.announcementWindow.responseDone({ turnId: stoppedTurn.turnId, failed: true })
+      this.announcements.flush()
       this.send({
         type: GatewayServerEvent.TRANSCRIPT_DISCARD,
         role: 'user',
@@ -206,15 +232,25 @@ export class RealtimeInputRuntime {
   }
 
   #completeTranscript(event) {
-    const completedInput = this.turns.completeInput(event.item_id)
-    const transcriptTurn = completedInput.context
-    if (
-      completedInput.invalid
-      || completedInput.duplicate
-      || this.turns.isStale(transcriptTurn)
-    ) return
+    const revision = event.__transcriptRevision === true
+    let transcriptTurn
+    if (revision) {
+      // Only a provider's local segmentation may revise an already completed
+      // item. Never fall back to the current turn or reopen a speech boundary.
+      if (!this.turns.correlation.isComplete(event.item_id)
+        || this.turns.isInputInvalid(event.item_id)) return
+      transcriptTurn = this.turns.resolveInput(event.item_id, { fallbackToCurrent: false })
+      if (!this.turns.isUserTurnSinceBoundary(transcriptTurn)) return
+    } else {
+      const completedInput = this.turns.completeInput(event.item_id)
+      transcriptTurn = completedInput.context
+      if (completedInput.invalid
+        || completedInput.duplicate
+        || this.turns.isStale(transcriptTurn)) return
+    }
     const transcript = String(event.transcript || '').trim()
     if (!transcript) {
+      if (revision) return
       this.send({
         type: GatewayServerEvent.TRANSCRIPT_DISCARD,
         role: 'user',
@@ -222,9 +258,9 @@ export class RealtimeInputRuntime {
       })
       return
     }
-    this.turns.commit(transcriptTurn)
+    if (!revision) this.turns.commit(transcriptTurn)
     this.transcripts.record(transcriptTurn.turnId, transcript)
-    if (this.shouldEnsurePermissionResponse(transcriptTurn)) {
+    if (!revision && this.shouldEnsurePermissionResponse(transcriptTurn)) {
       this.ensurePermissionResponseFor(transcriptTurn)
     }
     this.conversationSync.record({
@@ -248,6 +284,10 @@ export class RealtimeInputRuntime {
   }
 
   submit(event) {
+    if (this.getFrontend()?.modelCapabilities?.textInput === false) {
+      this.send({ type: GatewayServerEvent.ERROR, message: '当前模型仅支持语音输入，请使用麦克风。' })
+      return
+    }
     let parts
     try {
       parts = withAttachmentAnchors(normalizeInputParts(
@@ -275,10 +315,7 @@ export class RealtimeInputRuntime {
     this.announcementWindow.beginTurn(inputTurnId)
     this.announcementWindow.endSpeech()
     this.announcements.dismissActive()
-    this.send({
-      type: GatewayServerEvent.PLAYBACK_CLEAR,
-      reason: 'user_interruption',
-    })
+    this.#clearPlaybackForInterruption()
     if (supersededVoiceTurn?.turnId) {
       this.send({
         type: GatewayServerEvent.TRANSCRIPT_DISCARD,
@@ -287,14 +324,16 @@ export class RealtimeInputRuntime {
         reason: 'superseded_by_manual_input',
       })
     }
-    this.send({ type: GatewayServerEvent.TURN_STARTED, turnId: inputTurnId })
+    // The local consumer must distinguish an explicit submission from a
+    // transcription that arrived without speech_started. Keep the wire event unchanged.
+    this.send({ type: GatewayServerEvent.TURN_STARTED, turnId: inputTurnId }, { source: 'manual' })
     this.send({
       type: GatewayServerEvent.VOICE_STATE,
       state: 'processing',
       turnId: inputTurnId,
       origin: 'model',
     })
-    this.getFrontend()?.cancel()
+    this.getFrontend()?.cancel({ reason: 'user_interruption' })
     this.transcripts.record(inputTurnId, text || display)
     this.transcripts.recordParts(inputTurnId, inputFileParts(parts))
     this.conversationSync.record({
@@ -314,8 +353,13 @@ export class RealtimeInputRuntime {
       turnId: inputTurnId,
     })
     this.ensureFrontend()
-      .then(() => this.getFrontend().sendUserInput(parts, inputContext))
+      .then(() => this.submitUserInput(parts, inputContext))
       .then(outcome => {
+        // Native input scheduling does not reserve a Realtime response slot.
+        // Allow the next spoken input even while this request awaits a reply.
+        if (this.getFrontend()?.capabilities?.automaticUserResponses) {
+          this.turns.finishManualResponse(inputContext)
+        }
         if (!outcome?.timedOut) return
         this.turns.failManualInput(inputContext)
         this.send({

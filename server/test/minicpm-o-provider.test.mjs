@@ -166,12 +166,15 @@ test('publishes truthful MiniCPM-o model and transport capabilities', () => {
 })
 
 test('negotiates live visual input only when MiniCPM-o runs in video mode', t => {
-  const previousUrl = config.miniCpmORealtimeUrl
+  const previousUrl = config.realtimeEndpoint
+  const previousProvider = config.audioProvider
   t.after(() => {
-    config.miniCpmORealtimeUrl = previousUrl
+    config.realtimeEndpoint = previousUrl
+    config.audioProvider = previousProvider
   })
 
-  config.miniCpmORealtimeUrl = 'ws://127.0.0.1:32550/api/v1/realtime?mode=video'
+  config.audioProvider = 'minicpm-o'
+  config.realtimeEndpoint = 'ws://127.0.0.1:32550/api/v1/realtime?mode=video'
   assert.equal(
     describeActiveRealtime('minicpm-o').transportCapabilities.imageBufferInput,
     true,
@@ -253,7 +256,9 @@ test('connects to an official-protocol MiniCPM-o mock service', async t => {
       'response.done',
     ],
   )
-  await assert.rejects(frontend.sendUserText('文本'), /不支持文本输入/)
+  const beforeText = received.length
+  await assert.rejects(frontend.sendUserText('文本'), /不支持离散文本或文件输入/)
+  assert.equal(received.length, beforeText, 'unsupported input must not reach the service')
   assert.deepEqual(await frontend.speak('播报'), {
     skipped: true,
     unsupported: true,

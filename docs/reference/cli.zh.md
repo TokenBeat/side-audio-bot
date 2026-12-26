@@ -8,15 +8,15 @@
 | --- | --- |
 | `qwenaudio --version` | 查看 CLI 版本 |
 | `qwenaudio config` | 显示配置路径，文件缺失时创建模板 |
-| `qwenaudio config show` | 显示已配置的语音 Provider、模型及可选模型，不显示凭据 |
-| `qwenaudio config set --realtime-model ID` | 修改当前 Provider 的模型配置 |
+| `qwenaudio config show` | 显示已配置的语音 Provider、模型及受支持模型，不显示凭据 |
+| `qwenaudio config set --realtime-model ID` | 为当前 Provider 选择受支持模型 |
 | `qwenaudio doctor` | 只读检查配置、连接与状态 |
 | `qwenaudio doctor --json` | 输出诊断 JSON |
 | `qwenaudio doctor --turn ID` | 从本机日志整理某一轮时间线 |
 | `qwenaudio setup` | 检测所有后台的接入准备情况 |
 | `qwenaudio setup --backend qwen --json` | 检测指定后台并输出 JSON |
 
-`config show` 显示的是配置，不是线上模型探测；`setup` 不验证后台账号或额度。修改模型后需[应用配置](../operations/gateway.zh.md#修改配置后生效)。
+`config show` 显示框架维护的模型列表，不是线上模型探测。`config set` 只能选择已有的受支持 ID，不能新增模型或修改其适配参数，详见[模型选择](../configuration/frontend.zh.md#选择受支持模型)。`setup` 不验证后台账号或额度。修改模型后需[应用配置](../operations/gateway.zh.md#修改配置后生效)。
 
 ## Gateway
 

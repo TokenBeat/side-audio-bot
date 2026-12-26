@@ -108,6 +108,7 @@ test('ready backends are selectable and never installable', () => {
     ready: true,
     selectable: true,
     installable: false,
+    installLabel: '安装',
     requiresConfirmation: false,
     configurationRequired: false,
     configurationReady: false,
@@ -147,7 +148,7 @@ test('unavailable installable backends show a short reason and full title', () =
       id: 'claude',
       label: 'Claude Code',
       issues: ['未找到 Claude Code，请先安装并完成原生配置'],
-      install: { supported: true, requiresConfirmation: false, steps: [] },
+      install: { supported: true, requiresConfirmation: false, steps: [{ component: 'backend' }] },
     }),
   ]))
   assert.equal(states[1].label, 'Claude Code')
@@ -163,7 +164,7 @@ test('script-based installs mark the row as requiring confirmation', () => {
       id: 'hermes',
       label: 'Hermes',
       issues: ['未找到 Hermes'],
-      install: { supported: true, requiresConfirmation: true, steps: [] },
+      install: { supported: true, requiresConfirmation: true, steps: [{ component: 'backend' }] },
     }),
   ]))
   assert.equal(states[1].installable, true)
@@ -280,7 +281,7 @@ test('keeps the selected backend selectable even when unavailable', () => {
       id: 'claude',
       selected: true,
       issues: ['未找到 Claude Code，请先安装并完成原生配置'],
-      install: { supported: true, requiresConfirmation: false, steps: [] },
+      install: { supported: true, requiresConfirmation: false, steps: [{ component: 'backend' }] },
     }),
   ]))
   assert.equal(states[1].selectable, true)
@@ -304,6 +305,17 @@ test('never reports an uninstalled backend ready from a stale runtime alone', ()
     selectedBackend: 'codebuddy',
     runtimeBackend: { connected: true },
   }), false)
+})
+
+test('distinguishes adapter-only installation from incompatible existing hosts', () => {
+  const states = backendOptionStates(report([
+    backend({ id: 'codex', install: { supported: true, steps: [{ component: 'adapter' }] } }),
+    backend({ id: 'deepseek', issues: ['低于最低版本'], install: { supported: true, steps: [] } }),
+  ]))
+  assert.equal(states.find(item => item.id === 'codex').installLabel, '安装适配器')
+  assert.equal(states.find(item => item.id === 'codex').installable, true)
+  assert.equal(states.find(item => item.id === 'deepseek').installable, false)
+  assert.equal(states.find(item => item.id === 'deepseek').statusLabel, '版本不兼容')
 })
 
 test('keeps installation, configuration, and runtime phases separate', () => {
@@ -368,8 +380,76 @@ test('preserves an env-selected ACP backend without claiming it is ready', () =>
   }
 })
 
-test('does not offer unselected generic ACP even when its command is available', () => {
+test('offers an already configured generic ACP command even when another backend is selected', () => {
   const detection = report([backend({ id: 'acp', ready: true })])
-  assert.equal(backendOptionStates(detection).some(item => item.id === 'acp'), false)
-  assert.equal(backendSelectionAvailable(detection, 'acp'), false)
+  assert.equal(backendOptionStates(detection).some(item => item.id === 'acp'), true)
+  assert.equal(backendSelectionAvailable(detection, 'acp'), true)
+})
+
+test('Computer Use is a selectable desktop backend only on supported Gateways', async () => {
+  const { desktopBackendReport, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const base = report([backend({ id: 'codex', ready: true })])
+  const voice = { realtimeProvider: 'dashscope', realtimeModel: 'qwen-audio-3.1-realtime-plus' }
+  const available = desktopBackendReport(base, true, voice)
+  const refreshed = desktopBackendReport(available, true, voice)
+  const rows = backendOptionStates(refreshed).filter(row => row.id === COMPUTER_BACKEND)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].installable, false)
+  assert.equal(rows[0].voiceReuseAvailable, false)
+  assert.equal(backendSelectionAvailable(available, COMPUTER_BACKEND), true)
+  assert.deepEqual(desktopBackendReport(available, false), base)
+})
+
+test('only the Qwen Audio Realtime adapter and model can select Skydive', async () => {
+  const { desktopBackendReport, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const { supportsSkydiveFrontend } = await import('../../shared/computer-settings.mjs')
+  const base = report([backend({ id: 'codex', ready: true })])
+  for (const [realtimeProvider, realtimeModel, enabled] of [
+    ['dashscope', 'qwen-audio-3.1-realtime-plus', true],
+    ['dashscope', 'qwen-audio-3.0-realtime-flash', true],
+    ['dashscope-live', 'qwen-audio-3.1-live', false],
+    ['dashscope', 'qwen-audio-3.1-live', false],
+    ['dashscope', 'qwen3.8-omni-flash-realtime', false],
+    ['openai', 'gpt-live-1', false],
+    ['dashscope', 'qwen-audio-unknown-realtime-fake', false],
+    ['dashscope', undefined, false],
+  ]) {
+    assert.equal(supportsSkydiveFrontend(realtimeProvider, realtimeModel), enabled)
+    const options = desktopBackendReport(base, true, { realtimeProvider, realtimeModel })
+    assert.equal(backendSelectionAvailable(options, COMPUTER_BACKEND), enabled)
+    assert.equal(backendSelectionAvailable(options, 'codex'), true)
+    assert.equal(backendOptionStates(options).find(row => row.id === COMPUTER_BACKEND).selectable, enabled)
+  }
+})
+
+test('Skydive validates the visual endpoint and credential together only at activation', async () => {
+  const { validateSkydiveSettings } = await import('../src/backend/desktop-selection.mjs')
+  const { computerModelConnection } = await import('../../shared/computer-settings.mjs')
+  const voice = { realtimeProvider: 'dashscope', realtimeModel: 'qwen-audio-3.1-realtime-flash' }
+  const env = { DASHSCOPE_BASE_URL: 'https://example.test/v1/', DASHSCOPE_API_KEY: 'base-only' }
+  assert.deepEqual(computerModelConnection({ DASHSCOPE_API_KEY: 'bailian' }), {
+    base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', key: 'bailian',
+  })
+  assert.doesNotThrow(() => validateSkydiveSettings(voice, env))
+  assert.deepEqual(computerModelConnection(env), { base: 'https://example.test/v1', key: 'base-only' })
+  assert.throws(() => validateSkydiveSettings({ ...voice, realtimeModel: 'qwen-audio-3.1-live' }, env), /Qwen Audio Realtime/)
+  assert.throws(() => validateSkydiveSettings(voice, {}), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, QWEN_AUDIO_COMPUTER_BASE_URL: 'https://other.test' }), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, QWEN_AUDIO_COMPUTER_API_KEY: 'different' }), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, DASHSCOPE_BASE_URL: 'http://insecure.test' }), /HTTPS/)
+})
+
+test('desktop shortcut restores the latest non-computer choice, including voice only', async () => {
+  const { createDesktopSelection, COMPUTER_BACKEND } = await import('../src/backend/desktop-selection.mjs')
+  const selection = createDesktopSelection('codex', true)
+  assert.equal(selection.computer, true)
+  for (const id of ['codex', 'none', 'llm']) {
+    selection.select(id)
+    selection.select(COMPUTER_BACKEND)
+    selection.select(COMPUTER_BACKEND)
+    assert.equal(selection.current, COMPUTER_BACKEND)
+    selection.select(selection.previous)
+    assert.equal(selection.current, id)
+    assert.equal(selection.computer, false)
+  }
 })

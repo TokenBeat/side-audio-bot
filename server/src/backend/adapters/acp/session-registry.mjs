@@ -61,6 +61,11 @@ export class AcpSessionRegistry {
     return value && typeof value === 'object' ? { ...value } : null
   }
 
+  coordinatorEntries() {
+    this.load()
+    return Object.entries(this.coordinators).map(([key, value]) => [key, { ...value }])
+  }
+
   set(key, session) {
     this.load()
     this.coordinators[String(key)] = {
@@ -69,6 +74,10 @@ export class AcpSessionRegistry {
       ...(Number.isInteger(session.contractVersion)
         ? { contractVersion: session.contractVersion }
         : {}),
+      ...(Number.isSafeInteger(session.coordinatorPromptTurns) && session.coordinatorPromptTurns >= 0
+        ? { coordinatorPromptTurns: session.coordinatorPromptTurns }
+        : {}),
+      ...(session.conversationCursors ? { conversationCursors: { ...session.conversationCursors } } : {}),
       updatedAt: Date.now(),
     }
     this.save()

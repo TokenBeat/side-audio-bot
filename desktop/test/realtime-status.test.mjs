@@ -23,9 +23,28 @@ test('uses compact realtime provider labels in the desktop status card', () => {
   )
   assert.equal(realtimeStatusLabel('minicpm-o'), '面壁智能')
   assert.equal(realtimeStatusLabel('stepfun'), 'StepFun')
-  assert.equal(realtimeStatusLabel('doubao-seeduplex'), 'Doubao Seeduplex')
+  assert.equal(realtimeStatusLabel('doubao-seeduplex'), '火山引擎')
+  assert.equal(realtimeStatusLabel('volcengine'), '火山引擎')
+  assert.equal(realtimeStatusLabel('google'), 'Google')
+  assert.equal(realtimeStatusLabel('google-live'), 'Google')
+  assert.equal(realtimeStatusLabel('openai'), 'OpenAI')
   assert.equal(realtimeRuntimeLabel('stepfun', 'stepaudio-3-realtime-preview'), 'StepAudio 3 Preview')
   assert.equal(realtimeRuntimeLabel('doubao-seeduplex', '1.2.6.1'), 'Doubao Seeduplex 3.0')
+  assert.equal(realtimeRuntimeLabel('volcengine', '1.2.6.1'), 'Doubao Seeduplex 3.0')
+  assert.equal(realtimeRuntimeLabel('volcengine', '1.3.0.0'), 'Doubao Seed Realtime 1.0')
+  assert.equal(realtimeRuntimeLabel('google', 'gemini-3.8-live'), 'Gemini 3.8 Live')
+  assert.equal(realtimeRuntimeLabel('google-live', 'gemini-3.8-live'), 'Gemini 3.8 Live')
+})
+
+test('OpenAI status keeps the model API name and resolves historical provider aliases', () => {
+  for (const provider of ['openai', 'openai-realtime', 'gpt-live', 'openai-live', 'gpt-live-1']) {
+    assert.equal(realtimeStatusLabel(provider), 'OpenAI')
+    assert.equal(realtimeRuntimeLabel(provider, 'gpt-realtime-2.1'), 'GPT Realtime 2.1')
+    assert.equal(realtimeRuntimeLabel(provider, 'gpt-live-1'), 'GPT-Live 1')
+    assert.deepEqual(realtimeModelRuntimeStatus({
+      realtimeProvider: provider, realtimeModel: 'gpt-live-1',
+    }, 'gpt-live-1'), { label: 'GPT-Live 1', mismatch: false })
+  }
 })
 
 test('uses compact gateway and realtime runtime identities', () => {
@@ -57,6 +76,21 @@ test('uses consistent product and version labels for known realtime models', () 
     'Qwen Audio 3.0 Flash',
   )
   assert.equal(realtimeModelStatusLabel('custom-model'), 'custom-model')
+})
+
+test('runtime model labels use matching Gateway metadata without trusting mismatched or missing labels', () => {
+  const profile = { id: 'custom-model', label: 'Private Audio Realtime', family: 'audio' }
+  assert.equal(realtimeRuntimeLabel('dashscope', 'custom-model', profile), 'Private Audio')
+  assert.equal(realtimeRuntimeLabel('dashscope', 'different-model', profile), 'different-model')
+  assert.equal(realtimeRuntimeLabel('dashscope', DEFAULT_DASHSCOPE_REALTIME_MODEL, profile), 'Qwen Audio 3.1 Plus')
+  for (const label of [undefined, null, '', ' ', 123]) {
+    assert.equal(realtimeRuntimeLabel('dashscope', DEFAULT_DASHSCOPE_REALTIME_MODEL,
+      { id: DEFAULT_DASHSCOPE_REALTIME_MODEL, label }), 'Qwen Audio 3.1 Plus')
+  }
+  assert.equal(realtimeRuntimeLabel('minicpm-o', 'custom-model', profile), 'MiniCPM-o 4.5')
+  assert.deepEqual(realtimeModelRuntimeStatus({
+    realtimeProvider: 'dashscope', realtimeModel: 'custom-model', realtimeModelProfile: profile,
+  }, 'custom-model'), { label: 'Private Audio', mismatch: false })
 })
 
 test('uses the shared profile label and reports runtime model mismatch', () => {

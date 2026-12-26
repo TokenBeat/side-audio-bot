@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { PERMISSION_DECISIONS } from '../../../shared/permission-decisions.mjs'
 import { createAgentDelivery } from '../delivery/agent-delivery.mjs'
 import {
+  permissionRequestText,
   permissionResponseInstructions,
   inputRequestResponseInstructions,
 } from '../frontend/frontend-tools.mjs'
@@ -26,7 +26,7 @@ function inputSchemaSummary(schema) {
 /** Realtime presentation adapter; no Task state, execution or transport ownership. */
 export function createRealtimeTaskPresentation({
   getState, getFrontend, deliveryRuntime, updateContext, cancelPermission,
-  taskAnnouncementFactory, config, onError, onProgressError,
+  taskAnnouncementFactory, config, onError, onProgressError, onPresentRequest = () => {},
 }) {
   return {
     state: getState,
@@ -60,7 +60,7 @@ export function createRealtimeTaskPresentation({
             return state.sleeping || state.waking || !state.outputEnabled || !state.ready || state.busy
           },
           isTaskActive,
-          intervalMs: 60_000,
+          intervalMs: config.announcementIntervalMs ?? 60_000,
           quietMs: config.announcementQuietMs,
           onError: onProgressError,
         },
@@ -68,6 +68,8 @@ export function createRealtimeTaskPresentation({
     },
     presentRequest(kind, task, options) {
       const permission = kind === 'permission'
+      const inlineGuidance = permission && getFrontend()?.capabilities?.permissionGuidanceInEnvelope
+      const instructions = permission ? permissionResponseInstructions : inputRequestResponseInstructions
       const request = permission ? task.authorization : task.inputRequest
       const fields = permission ? '' : inputSchemaSummary(request.schema)
       return deliveryRuntime.deliver(createAgentDelivery({
@@ -75,33 +77,34 @@ export function createRealtimeTaskPresentation({
         causeEventId: request.id,
         mode: 'respond',
         origin: permission ? 'permission' : 'backend-input',
-        text: (permission ? [
-          '<permission_request>',
-          `permission_id=${request.id}`,
-          `task_id=${task.id}`,
-          'recipient=customer; state=waiting_for_customer; nothing_is_completed_by_this_request',
-          'kind=authorization',
-          `operation=${request.summary}`,
-          `allowed_decisions=${PERMISSION_DECISIONS.join(',')}`,
-          '</permission_request>',
-        ] : [
+        text: permission ? permissionRequestText(
+          { id: request.id, taskId: task.id, summary: request.summary },
+          inlineGuidance ? instructions : undefined,
+        ) : [
           '<backend_input_request>',
           `task_id=${task.id}`,
+          `input_request_id=${request.id}`,
+          `kind=${request.kind || 'input'}`,
           `request=${request.prompt}`,
           ...(fields ? [`fields=${fields}`] : []),
           ...(request.mode === 'url' && request.url ? [`url=${request.url}`] : []),
           '</backend_input_request>',
-        ]).join('\n'),
+        ].join('\n'),
         correlation: {
           turnId: `gateway_${randomUUID().replaceAll('-', '')}`,
           taskId: task.id,
           ...(permission ? { authorizationId: request.id } : { inputRequestId: request.id }),
         },
         presentation: {
-          instructions: permission ? permissionResponseInstructions : inputRequestResponseInstructions,
+          instructions: inlineGuidance ? '' : instructions,
+          speechText: permission ? `需要你的授权：${request.summary}。是否允许？` : request.prompt,
           contextTiming: 'immediate',
         },
-      }), options)
+      }), options).then(outcome => {
+        // Asked once the question was put to the user, not while it waited.
+        if (outcome?.completed) onPresentRequest(request.id)
+        return outcome
+      })
     },
     resolveRequest(kind, id, { announced }) {
       const frontend = getFrontend()

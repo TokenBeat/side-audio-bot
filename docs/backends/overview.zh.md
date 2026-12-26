@@ -8,6 +8,7 @@
 | 后台 Agent | 接入方式 | 接入准备 | Skills | 推荐指数 |
 | --- | --- | --- | --- | --- |
 | 无 | N/A | 仅前台模式，无需配置 | — | ★★★★★ |
+| 裸 LLM | 内置 Chat Completions | OpenAI-compatible URL、API Key 与模型 | 无（纯文本） | 实验性 |
 | Qwen Code | 原生 ACP | 支持一键安装，需用户配置 | `~/.qwen/skills/` | ★★★★★ |
 | OpenCode | 原生 ACP | 支持一键安装和百炼配置 | `~/.config/opencode/skills/` | ★★★★★ |
 | OpenClaw | 内置 ACP 桥接 | 支持一键安装和百炼配置 | `~/.openclaw/skills/` | ★★★★★ |
@@ -46,11 +47,14 @@ qwenaudio install muse
 的“后台 Agent”列表中，未安装且支持一键安装的后台行尾会显示“安装”按钮，与 CLI
 使用同一份安装逻辑。
 
-DeepSeek Harness 当前处于 Developer Preview。初步接入支持语音发起任务、权限确认、
-取消当前执行和最终结果回传；其 ACP 暂不支持历史 Session 续接、Gateway MCP 注入与
-细粒度工具进度。安装后运行 `dsh web`，在 DeepSeek 的模型设置中配置 API Key；
-`DEEPSEEK_API_KEY` 仍可作为单次运行覆盖。可用
-`DEEPSEEK_HARNESS_MODEL` 选择 `deepseek-v4-pro`（默认）或 `deepseek-v4-flash`。
+优先复用本机已有的 Agent 与配置。安装操作只补齐缺失的本体或适配器，npm 包默认
+使用官方 `latest`，不会自动升级或降级已有安装。仅缺 ACP 适配器时，桌面版显示
+“安装适配器”。最低兼容版本检查仍然保留，不兼容时需用户自行升级。
+
+DeepSeek 使用官方 CLI 的 `dsh --profile acp` 入口（需 0.1.5 系列或更新版本），
+不再需要单独安装 ACP demo。运行 `dsh web` 配置凭据；未指定后台模型时沿用 ACP
+profile 的配置，指定时通过标准 ACP 接口设置。当前不提供 Gateway 独立任务委派或
+原生 Session 历史恢复。
 
 查看当前可用的后台 Agent：
 
@@ -90,6 +94,8 @@ ACP_ARGS=["--acp"]
 
 命令、参数、显示名称和工作目录可分别通过 `ACP_COMMAND`、`ACP_ARGS`、
 `ACP_LABEL` 和 `ACP_WORKSPACE` 配置。通用 ACP 入口不提供一键安装，请自行安装。
+
+需要轻量 LLM 对照组时使用 `AGENT_PROTOCOL=llm`；每个 Task 为单次无状态文本调用，不继承前台业务工具或会话历史。配置方法与能力边界见[裸 LLM 后台](../configuration/backend.zh.md#裸-llm-后台)。
 
 ## 权限模式
 

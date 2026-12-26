@@ -3,6 +3,7 @@ import { optionalModuleFactories } from './optional-modules.mjs'
 import { OperationAudit } from '../core/operation-audit.mjs'
 import express from 'express'
 import { createServer } from 'http'
+import { listenLanTls } from '../access/lan-tls.mjs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'path'
 import { agent as defaultAgent } from '../backend/adapters/agent-client.mjs'
@@ -36,6 +37,7 @@ import { InputArbitration } from '../voice/input-arbitration.mjs'
 import { PermissionPolicy } from '../task/permission-policy.mjs'
 import { TaskManager } from '../task/task-manager.mjs'
 import { TaskStore } from '../task/task-store.mjs'
+import { TaskDomainEvent } from '../task/task-events.mjs'
 import { SessionJournalRegistry } from '../session/session-journal-registry.mjs'
 import { ReminderScheduler } from '../task/reminder-scheduler.mjs'
 import { installOfflineNotifications } from './offline-notifications.mjs'
@@ -90,6 +92,7 @@ export function createGatewayApplication({
   sessionJournal = null,
   conversationHistory = null,
   taskAnnouncementFactory = undefined,
+  createInteraction,
   clientCommandRuntime = null,
   clientEventRouter = null,
   clientEventDefinitions = [],
@@ -127,6 +130,9 @@ const taskOperations = new TaskOperations({
   taskManager,
   backendRuntime: workBackend,
   permissionPolicy,
+  conversationSnapshot: ({ ownerId, sessionId = 'main', turnId }) => conversationSync.coordinatorSnapshot({
+    ownerId, sessionId, excludeTurnId: turnId,
+  }),
   respondAuthorization,
   respondInput: (taskId, id, response, options) => agent.respondInput(taskId, id, response, options),
 })
@@ -191,6 +197,14 @@ const unsubscribeSessionTaskJournal = taskManager.subscribe(event => {
     },
   })
 }, { scope: 'all' })
+const unsubscribeDesktopComputerUse = parentPort && process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
+  ? taskManager.subscribe(event => {
+    if (![TaskDomainEvent.COMPLETED, TaskDomainEvent.FAILED, TaskDomainEvent.CANCELLED].includes(event.type)) return
+    if (taskManager.list({ active: true, scope: 'all' }).length === 0) {
+      parentPort.postMessage({ type: 'qwen-audio-agent:computer-use-idle' })
+    }
+  }, { scope: 'all' })
+  : null
 const frontendToolSources = [
   frontendMcpRuntime,
   frontendOpenApiRuntime,
@@ -347,6 +361,10 @@ const publicEndpointRuntime = publicEndpoint === undefined
   ? new GatewayPublicEndpointService({
       lan: config.lan,
       lanHost: config.gatewayLanHost,
+      listenLan: (host, port) => listenLanTls({
+        host, port, directory: config.stateDirectory, app,
+        onUpgrade: (...args) => server.emit('upgrade', ...args),
+      }),
       tailnet: config.tailnet,
       logger,
     })
@@ -406,6 +424,7 @@ const backendAvailability = new BackendAvailability({
 })
 backendAvailability.refresh()
 const frontendRuntime = createFrontendRuntime({
+  createInteraction,
   memoryService: frontendMemoryRuntime,
   sessionDigests,
   sessionObservers: [
@@ -418,6 +437,8 @@ const frontendRuntime = createFrontendRuntime({
   taskOperations,
   backendRuntime: workBackend,
   backendAvailability,
+  backendComputerUse: Boolean(process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET)
+    && agent.describe()?.capabilities?.computerUse === true,
   respondAuthorization,
   respondInput: (taskId, id, response, options) => (
     agent.respondInput(taskId, id, response, options)
@@ -447,6 +468,8 @@ realtimeGateway = attachGatewayClientTransport(server, {
 })
 const start = ({ host = config.host, port = config.port } = {}) => {
   if (server.listening) return server
+  // Local CLI and desktop clients use HTTP. Only the TLS listener is exposed on Wi-Fi.
+  if (config.lan) host = '127.0.0.1'
   server.listen(port, host, () => {
     const address = server.address()
     const boundPort = address && typeof address === 'object' ? address.port : port
@@ -493,6 +516,7 @@ const close = () => {
     for (const module of [...optionalModules].reverse()) await module.close?.()
     await publicEndpointRuntime?.close?.()
     unsubscribeSessionTaskJournal?.()
+    unsubscribeDesktopComputerUse?.()
     conversationHistoryRuntime.close?.()
     await sessionJournalRuntime.flush()
     await taskStore?.flush?.()
