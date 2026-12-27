@@ -5,6 +5,7 @@
 //   2. 再套用一次，证明幂等；
 //   3. 扫描品牌态树中"规则和 keep 清单都解释不了"的品牌 token ——
 //      即上游更新带来的漂移（新文件、新环境变量、新文案里的 qwen 字样）；
+//   3b. 比对品牌化前后厂商模型 ID / 文档 slug（qwen-…）是否被规则误改；
 //   4. 校验品牌态产物存在（cli/bin/sideaudio.mjs、旧入口已删除）。
 //
 // 有任何 finding 则退出码 1。--keep 保留临时 worktree 便于排查。
@@ -90,6 +91,37 @@ try {
         }
       }
       offset += line.length + 1;
+    }
+  }
+
+  // 厂商标识完整性（2026-12 v0.11.4 事故后补）：品牌层只改产品名，绝不能动厂商的
+  // 模型 ID / 文档 slug。上面的残留扫描查不出这一类——它只看"还剩什么品牌词"，
+  // 不看"被改成了什么"；当时 qwen-audio-3.1-realtime-plus 被规则改成
+  // side-audio-3.1-realtime-plus，残留扫描反而更干净，CI 全绿，发出去默认模型连不上。
+  // 这里逐文件比对品牌化前后"必须原样保留的厂商标识"序列，任何差异都算 finding。
+  // 覆盖：带版本号的模型 ID（qwen-audio-3.1-…）、qwen-audio-realtime*/live*（provider id /
+  // 文档 slug）、qwen(3)-omni-*、厂商语音前台配置变量家族 QWEN_(AUDIO|OMNI)_REALTIME_
+  // （含 `'QWEN_AUDIO_REALTIME_' + suffix` 这种拼接前缀——v0.11.4 里它被改成
+  // SIDE_AUDIO_ 前缀，旧式按供应商变量导入失效）。qwen-audio-agent*（产品名）、
+  // qwen-audio-microphone / qwen-audio-version-（产品内部命名）替换是有意的，不纳入。
+  // overlay 整文件覆盖的目标按设计可以不同，也排除。
+  const VENDOR_ID = /\bqwen-audio-(?=\d|realtime|live)[a-z0-9][a-z0-9.-]*|\bqwen(?:3(?:\.\d+)?)?-omni-[a-z0-9][a-z0-9.-]*|\bQWEN_(?:AUDIO|OMNI)_REALTIME_[A-Z0-9_]*/gi;
+  const overlayTargets = new Set(walk(path.join(brandRepo, 'branding', 'overlay'))
+    .map(file => path.relative(path.join(brandRepo, 'branding', 'overlay'), file).split(path.sep).join('/')));
+  for (const file of walk(tmp)) {
+    const rel = path.relative(tmp, file).split(path.sep).join('/');
+    if (rel.startsWith('.git/') || rel.startsWith('node_modules/') || rel.startsWith('branding/') || rel.startsWith('scripts/brand/')) continue;
+    if (overlayTargets.has(rel)) continue;
+    const source = path.join(brandRepo, rel);
+    if (!fs.existsSync(source)) continue;
+    const buf = fs.readFileSync(file);
+    if (buf.subarray(0, 8192).includes(0)) continue;
+    const ids = text => text.match(VENDOR_ID) || [];
+    const before = ids(fs.readFileSync(source, 'utf8'));
+    const after = ids(buf.toString('utf8'));
+    if (before.join('\n') !== after.join('\n')) {
+      const i = before.findIndex((id, index) => id !== after[index]);
+      findings.push(`${rel}: vendor identifier altered by brand rules: ${before[i] ?? '(none)'} -> ${after[i] ?? '(none)'} — add a keep entry`);
     }
   }
 
