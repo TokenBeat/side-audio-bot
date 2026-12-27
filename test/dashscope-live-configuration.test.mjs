@@ -123,7 +123,7 @@ test('switching DashScope APIs clears the previous voice and routing, while expl
 })
 
 test('CLI and desktop list and persist Qwen Live from the shared catalog with unchanged settings fields', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-live-config-'))
+  const directory = mkdtempSync(join(tmpdir(), 'sideaudio-live-config-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const configPath = join(directory, 'config.env')
   writeFileSync(configPath, Object.entries(liveEnvironment).map(([key, value]) => `${key}=${value}`).join('\n'))

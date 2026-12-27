@@ -111,9 +111,9 @@ virtual environment, not into the source checkout:
 
 ```sh
 export CS_TAU2_ROOT=/path/to/tau2-bench
-uv venv --python 3.12 /private/tmp/qwen-tau-runtime
-uv pip install --python /private/tmp/qwen-tau-runtime/bin/python -r "$CS_TAU2_ROOT/pyproject.toml"
-export CS_TAU2_PYTHON=/private/tmp/qwen-tau-runtime/bin/python
+uv venv --python 3.12 /private/tmp/sideaudio-tau--runtime
+uv pip install --python /private/tmp/sideaudio-tau--runtime/bin/python -r "$CS_TAU2_ROOT/pyproject.toml"
+export CS_TAU2_PYTHON=/private/tmp/sideaudio-tau--runtime/bin/python
 npm run test:customer-service:tau
 ```
 
@@ -250,7 +250,7 @@ Run it from EVA-bench-mix so that the original EVA simulator and DB-based scorer
 in control:
 
 ```sh
-HARNESS_ROOT=/path/to/qwen-audio-agent \
+HARNESS_ROOT=/path/to/side-audio-bot \
   TARGET=harness RECORD_IDS=1.1.2 bash run_airline_text.sh
 ```
 

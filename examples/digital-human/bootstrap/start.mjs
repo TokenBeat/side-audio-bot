@@ -5,7 +5,7 @@ import { readViduOptions } from '../server/renderers/vidu.mjs'
 
 export async function main(argv = process.argv.slice(2)) {
   if (argv.includes('--help')) {
-    console.log('Usage: npm start\nStart an ordinary qwenaudio gateway first. Configure this client in .env.local; see .env.example.\nWithout DH_RENDERER_URL, a local synthetic DHAV renderer is started. No Gateway process or WebRTC extension is installed or started by this example.')
+    console.log('Usage: npm start\nStart an ordinary sideaudio gateway first. Configure this client in .env.local; see .env.example.\nWithout DH_RENDERER_URL, a local synthetic DHAV renderer is started. No Gateway process or WebRTC extension is installed or started by this example.')
     return
   }
   if (argv.length) throw new Error(`Unknown option: ${argv[0]}; use .env.local configuration`)

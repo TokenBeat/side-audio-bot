@@ -25,7 +25,7 @@ let stderr = ''
 const timer = setTimeout(() => child.kill('SIGKILL'), 20_000)
 child.stdout.on('data', chunk => {
   stdout += chunk
-  if (chunk.includes('QWEN_AUDIO_DESKTOP_SMOKE_STAGE ')) timer.refresh()
+  if (chunk.includes('SIDE_AUDIO_DESKTOP_SMOKE_STAGE ')) timer.refresh()
 })
 child.stderr.on('data', chunk => { stderr += chunk })
 const [code, signal] = await new Promise(resolvePromise => {
@@ -36,7 +36,7 @@ const [code, signal] = await new Promise(resolvePromise => {
   child.once('exit', (...result) => resolvePromise(result))
 })
 clearTimeout(timer)
-if (code !== 0 || !stdout.includes('QWEN_AUDIO_DESKTOP_SMOKE_OK')) {
+if (code !== 0 || !stdout.includes('SIDE_AUDIO_DESKTOP_SMOKE_OK')) {
   throw new Error(
     `Electron desktop smoke test failed (${signal || code})\n${stdout}\n${stderr}`,
   )

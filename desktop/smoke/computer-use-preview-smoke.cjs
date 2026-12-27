@@ -32,14 +32,14 @@ module.exports = async function computerUsePreviewSmoke({ BrowserWindow, ipcMain
       };
     })()`)
     const sourceId = 'window:42:0'
-    window.webContents.send('qwen-audio-agent:computer-use-preview-frame', {
+    window.webContents.send('side-audio-bot:computer-use-preview-frame', {
       sourceId, label: 'Viewing window', liveLabel: 'Live window', snapshotLabel: 'Waiting',
     })
     for (const requestId of [1, 2]) {
-      const response = once(ipcMain, 'qwen-audio-agent:computer-use-preview-captured', {
+      const response = once(ipcMain, 'side-audio-bot:computer-use-preview-captured', {
         signal: AbortSignal.timeout(3_000),
       })
-      window.webContents.send('qwen-audio-agent:computer-use-preview-capture', { id: requestId, sourceId })
+      window.webContents.send('side-audio-bot:computer-use-preview-capture', { id: requestId, sourceId })
       const [event, id, source, data] = await response
       assert.equal(event.sender, window.webContents)
       assert.equal(id, requestId)

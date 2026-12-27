@@ -17,7 +17,7 @@ After enabling Model Studio's Web Search MCP service, select its built-in preset
 explicitly; it then reuses `DASHSCOPE_API_KEY`:
 
 ```dotenv
-QWEN_AUDIO_WEB_SEARCH_PROVIDER=bailian
+SIDE_AUDIO_WEB_SEARCH_PROVIDER=bailian
 ```
 
 The built-in [Keenable](https://docs.keenable.ai) preset connects to the
@@ -26,14 +26,14 @@ key. Keyless use is rate limited per IP; set `KEENABLE_API_KEY` only to raise
 those limits:
 
 ```dotenv
-QWEN_AUDIO_WEB_SEARCH_PROVIDER=keenable
+SIDE_AUDIO_WEB_SEARCH_PROVIDER=keenable
 # KEENABLE_API_KEY=your-key
 ```
 
 With this preset, search queries go to Keenable, and the returned titles,
 snippets and links enter the voice model's context as sources. It always uses
 this endpoint and the `search_web_pages` tool and does not read the
-`QWEN_AUDIO_WEB_SEARCH_MCP_*` settings below.
+`SIDE_AUDIO_WEB_SEARCH_MCP_*` settings below.
 
 The built-in [Parallel](https://docs.parallel.ai/integrations/mcp/quickstart)
 preset connects to the Parallel MCP server
@@ -41,14 +41,14 @@ preset connects to the Parallel MCP server
 Keyless use runs Parallel's Fast search mode at lower rate limits:
 
 ```dotenv
-QWEN_AUDIO_WEB_SEARCH_PROVIDER=parallel
+SIDE_AUDIO_WEB_SEARCH_PROVIDER=parallel
 ```
 
 With this preset, search queries go to Parallel, and the returned titles,
 excerpts and links enter the voice model's context as sources. `tools=web_search`
 keeps that shared server scoped to search, so its fetch and research tools stay
 out of the frontend. It always uses this endpoint and the `web_search` tool and
-does not read the `QWEN_AUDIO_WEB_SEARCH_MCP_*` settings below; to send a
+does not read the `SIDE_AUDIO_WEB_SEARCH_MCP_*` settings below; to send a
 Parallel API key, choose `mcp` and configure the URL and token explicitly.
 
 The built-in [SpecStream](https://specstream.ai/docs) preset connects to the
@@ -58,14 +58,14 @@ SpecStream MCP server (`https://api.specstream.ai/mcp`) and calls its
 current pricing and usage limits:
 
 ```dotenv
-QWEN_AUDIO_WEB_SEARCH_PROVIDER=specstream
+SIDE_AUDIO_WEB_SEARCH_PROVIDER=specstream
 SPECSTREAM_API_KEY=your-key
 ```
 
 With this preset, search queries go to SpecStream, and the returned titles,
 snippets, site names and links enter the voice model's context as sources. It
 always uses this endpoint and the `search_web` tool, sends only
-`SPECSTREAM_API_KEY`, and does not read the `QWEN_AUDIO_WEB_SEARCH_MCP_*`
+`SPECSTREAM_API_KEY`, and does not read the `SIDE_AUDIO_WEB_SEARCH_MCP_*`
 settings below. Without the key the preset stays unconfigured and no request
 is made.
 
@@ -73,16 +73,16 @@ The same provider-neutral adapter can connect to another compatible MCP search
 service. Custom endpoints must provide their own credentials explicitly:
 
 ```dotenv
-QWEN_AUDIO_WEB_SEARCH_PROVIDER=mcp
-QWEN_AUDIO_WEB_SEARCH_MCP_URL=https://example.com/mcp
-QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
-QWEN_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
+SIDE_AUDIO_WEB_SEARCH_PROVIDER=mcp
+SIDE_AUDIO_WEB_SEARCH_MCP_URL=https://example.com/mcp
+SIDE_AUDIO_WEB_SEARCH_MCP_TOKEN=your-token
+SIDE_AUDIO_WEB_SEARCH_MCP_TOOL=web_search
 ```
 
 Choose `so360` (default), `bing`, `bailian`, `keenable`, `parallel`, `specstream`, `mcp`, or `none`. Setting `none` disables search, not page fetching. Disable both search and page fetching with:
 
 ```dotenv
-QWEN_AUDIO_WEB_TOOLS_ENABLED=false
+SIDE_AUDIO_WEB_TOOLS_ENABLED=false
 ```
 
 ## Results and Citations

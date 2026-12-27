@@ -1047,9 +1047,9 @@ export class AcpBackendAdapter {
     let acknowledged = false
     return {
       prompt: instructions ? transformPromptText(message, content => [
-        '<qwen_audio_agent_backend_profile>',
+        '<side_audio_bot_backend_profile>',
         instructions,
-        '</qwen_audio_agent_backend_profile>',
+        '</side_audio_bot_backend_profile>',
         '',
         content,
       ].join('\n')) : message,
@@ -1203,7 +1203,7 @@ export class AcpBackendAdapter {
     const key = run.coordinatorKey
     const pendingFacts = this.registry.reconciliationsFor(key)
     const desktopComputerUse = this.builtinMcp.some(server => server?.name === 'open-computer-use'
-      && server.env?.some(variable => variable.name === 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET'))
+      && server.env?.some(variable => variable.name === 'SIDE_AUDIO_DESKTOP_COMPUTER_USE_SOCKET'))
     const promptInstructions = [
       ...(pendingFacts.length ? [
         '先前请求已取消，不要续接其未完成内容。仅处理以下新请求。',

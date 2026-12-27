@@ -28,12 +28,12 @@ async function buildMacNativeAddons(projectDir, resources) {
 async function writeMacApplicationNames(resources) {
   const descriptions = {
     en: [
-      'Qwen Audio Agent uses the microphone for real-time voice conversations.',
-      'Qwen Audio Agent uses Screen Recording for live previews and window screenshots.',
+      'Side Audio Bot uses the microphone for real-time voice conversations.',
+      'Side Audio Bot uses Screen Recording for live previews and window screenshots.',
     ],
     'zh-Hans': [
-      'Qwen Audio Agent 需要使用麦克风进行实时语音对话。',
-      'Qwen Audio Agent 需要使用屏幕录制权限提供实时预览和窗口截图。',
+      'Side Audio Bot 需要使用麦克风进行实时语音对话。',
+      'Side Audio Bot 需要使用屏幕录制权限提供实时预览和窗口截图。',
     ],
   }
   for (const [locale, [microphone, screen]] of Object.entries(descriptions)) {
@@ -42,8 +42,8 @@ async function writeMacApplicationNames(resources) {
     // System frameworks may resolve the name through the localised plist
     // rather than the unlocalised Info.plist or the Electron product name.
     const strings = {
-      CFBundleDisplayName: 'Qwen Audio Agent',
-      CFBundleName: 'Qwen Audio Agent',
+      CFBundleDisplayName: 'Side Audio Bot',
+      CFBundleName: 'Side Audio Bot',
       NSMicrophoneUsageDescription: microphone,
       NSScreenCaptureUsageDescription: screen,
     }

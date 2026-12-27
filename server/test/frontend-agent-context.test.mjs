@@ -47,7 +47,7 @@ test('Live loads a file-based policy and shares persona, memory and runtime cont
 })
 
 test('Live honors a custom policy file and only falls back when that file is absent', t => {
-  const promptDir = mkdtempSync(join(tmpdir(), 'qwaudio-live-prompt-'))
+  const promptDir = mkdtempSync(join(tmpdir(), 'sideaudio-live-prompt-'))
   const originalDir = config.frontendPromptDir
   const builtIn = loadLiveFrontendPrompt()
   t.after(() => {
@@ -69,7 +69,7 @@ test('Live honors a custom policy file and only falls back when that file is abs
 })
 
 test('Live fallback resolves packaged Desktop resources through the runtime root', t => {
-  const runtimeRoot = mkdtempSync(join(tmpdir(), 'qwaudio-live-packaged-prompt-'))
+  const runtimeRoot = mkdtempSync(join(tmpdir(), 'sideaudio-live-packaged-prompt-'))
   const original = { root: config.root, frontendPromptDir: config.frontendPromptDir }
   t.after(() => {
     Object.assign(config, original)
@@ -213,7 +213,7 @@ for (const lineEnding of ['\n', '\r\n']) {
     assert.match(routing, /不要用[^。]*口头承诺[^。]*操作教程[^。]*替代方案代替执行/)
     assert.ok(prompt.length < 5000)
     assert.match(assistant, /## Identity/)
-    assert.match(assistant, /千问Audio/)
+    assert.match(assistant, /Side Audio/)
     assert.doesNotMatch(context, /# Instruction hierarchy/)
     assert.match(context, /<runtime_context>/)
   })

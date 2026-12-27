@@ -2,7 +2,7 @@
 
 English | [中文](README_ZH.md)
 
-A local client that connects to both **qwen-audio-agent Gateway** and an **avatar service**, demonstrating replaceable digital-human presentation without vendor-specific framework changes. Gateway handles real-time conversation, tools and background tasks. The avatar service consumes the assistant's generated reply audio to animate the character and provide sound, without a separate ASR / LLM / TTS pipeline.
+A local client that connects to both **side-audio-bot Gateway** and an **avatar service**, demonstrating replaceable digital-human presentation without vendor-specific framework changes. Gateway handles real-time conversation, tools and background tasks. The avatar service consumes the assistant's generated reply audio to animate the character and provide sound, without a separate ASR / LLM / TTS pipeline.
 
 The same example integrates self-hosted [OpenAvatarChat / FlashHead](https://github.com/juhayna-zh/OpenAvatarChat) through DHAV and commercial [Vidu](https://platform.vidu.cn/) / ARTC. This is an optional example, not a built-in avatar feature of the standard WebUI or desktop app.
 
@@ -38,13 +38,13 @@ https://github.com/user-attachments/assets/dc9296b5-dfbe-4243-a2c6-3bf49237d71b
 
 The browser establishes two independent connections through the local host. Shared orchestration is in [useDualConnection.js](client/useDualConnection.js), and the proxy entry point is [server.mjs](server/server.mjs). The local host is not a second Gateway and does not store a separate conversation history.
 
-Vendor protocols, SDKs and playback implementations stay inside the example; `qwen-audio-agent-rtc` is not required. Gateway reuses generic playback-capability negotiation: clients with real receipts report actual playback. When receipts are unavailable, Gateway advances only generation-side state, without treating generation completion as proof that the user heard the reply.
+Vendor protocols, SDKs and playback implementations stay inside the example; `side-audio-bot-rtc` is not required. Gateway reuses generic playback-capability negotiation: clients with real receipts report actual playback. When receipts are unavailable, Gateway advances only generation-side state, without treating generation completion as proof that the user heard the reply.
 
 ## Quick start
 
 Prerequisites: a framework-supported Node.js version (22.22.2 or 24.15.0 recommended), npm 10+, a working Realtime model configuration, and a modern browser with audio playback and microphone permission. The commands below start from this repository's v2.1.0 or later source checkout. The default Mock needs neither a GPU nor an avatar-service account. Browser automation uses Chromium; real avatar services have additional GPU, account and platform requirements.
 
-**Use qwen-audio-agent v2.1.0 or later for both Gateway and the client SDK. Vidu requires the generic receipt-less fallback included in v2.1.0; updating only the example or SDK while keeping a v2.0.1 or older Gateway is insufficient.**
+**Use side-audio-bot v2.1.0 or later for both Gateway and the client SDK. Vidu requires the generic receipt-less fallback included in v2.1.0; updating only the example or SDK while keeping a v2.0.1 or older Gateway is insufficient.**
 
 ### 1. Start the standard Gateway
 
@@ -52,7 +52,7 @@ In terminal one, run from the repository root. Skip `config` if your model is al
 
 ```bash
 npm ci
-node cli/bin/qwenaudio.mjs config
+node cli/bin/sideaudio.mjs config
 npm run build
 npm start -- --backend none
 ```
@@ -139,7 +139,7 @@ Tests and the build should pass. Coverage includes protocol encoding/decoding, c
 - **New services:** implement authentication, service sessions and audio forwarding in [server/renderers/](server/renderers/), and media playback and capability declarations in [client/renderers/](client/renderers/). Register the same adapter ID in the [server registry](server/renderers/index.mjs) and [browser registry](client/renderer-adapters.mjs). See the [adapter contract](docs/provider-contract.zh.md). Vendor adapter code is required; Gateway changes or conversion of native RTC into DHAV are not.
 - **Restore defaults:** set `DH_RENDERER_ADAPTER=dhav`, `DH_PERSONA=mock-default` and `VIDU_EXPERIMENTAL=0`, clear `DH_RENDERER_URL` / `DH_RENDERER_TOKEN`, then restart. Also check for shell variables overriding these settings.
 
-If you copy this directory independently, additionally run `npm install "qwen-audio-agent@^2.1.0"` to obtain the public client SDK before building the page. Gateway must still run separately and meet the version requirement above.
+If you copy this directory independently, additionally run `npm install "side-audio-bot@^2.1.0"` to obtain the public client SDK before building the page. Gateway must still run separately and meet the version requirement above.
 
 ## Authors and acknowledgements
 

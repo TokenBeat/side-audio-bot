@@ -39,10 +39,10 @@ test('defaults Gateway user work to serial execution and preserves explicit limi
       encoding: 'utf8',
       env: {
         ...process.env,
-        QWAUDIO_CONFIG_DIR: directory,
-        QWEN_AUDIO_AGENT_RUNTIME_ROOT: directory,
-        QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT: global,
-        QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT_PER_OWNER: owner,
+        SIDEAUDIO_CONFIG_DIR: directory,
+        SIDE_AUDIO_BOT_RUNTIME_ROOT: directory,
+        SIDE_AUDIO_BOT_TASK_MAX_CONCURRENT: global,
+        SIDE_AUDIO_BOT_TASK_MAX_CONCURRENT_PER_OWNER: owner,
       },
     })
     assert.deepEqual(JSON.parse(output), expected)
@@ -74,11 +74,11 @@ test('reads GPT-Live 1 timing overrides, leaving unset and invalid ones to the a
 test('keeps optional frontend tools enabled unless explicitly disabled', () => {
   assert.deepEqual(resolveDisabledFrontendTools({}), [])
   assert.deepEqual(resolveDisabledFrontendTools({
-    QWEN_AUDIO_SCHEDULE_TOOL_ENABLED: 'false',
-    QWEN_AUDIO_WEB_TOOLS_ENABLED: 'false',
-    QWEN_AUDIO_KNOWLEDGE_TOOL_ENABLED: 'off',
-    QWEN_AUDIO_NOTES_TOOL_ENABLED: '0',
-    QWEN_AUDIO_RECALL_TOOL_ENABLED: 'no',
+    SIDE_AUDIO_SCHEDULE_TOOL_ENABLED: 'false',
+    SIDE_AUDIO_WEB_TOOLS_ENABLED: 'false',
+    SIDE_AUDIO_KNOWLEDGE_TOOL_ENABLED: 'off',
+    SIDE_AUDIO_NOTES_TOOL_ENABLED: '0',
+    SIDE_AUDIO_RECALL_TOOL_ENABLED: 'no',
   }), [
     'schedule_reminder',
     'web_search',
@@ -97,9 +97,9 @@ test('uses a key-free fallback until the user configures a search provider', () 
     mcpTool: 'web_search',
   })
   assert.deepEqual(resolveWebSearchConfiguration({
-    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
+    SIDE_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
   }), {
     provider: 'mcp',
     mcpUrl: 'https://search.example/mcp',
@@ -108,7 +108,7 @@ test('uses a key-free fallback until the user configures a search provider', () 
   })
   assert.deepEqual(resolveWebSearchConfiguration({
     DASHSCOPE_API_KEY: 'dashscope-key',
-    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'bailian',
+    SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'bailian',
   }), {
     provider: 'bailian',
     mcpUrl: 'https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp',
@@ -116,25 +116,25 @@ test('uses a key-free fallback until the user configures a search provider', () 
     mcpTool: 'bailian_web_search',
   })
   assert.deepEqual(resolveWebSearchConfiguration({
-    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'keenable',
-    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
+    SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'keenable',
+    SIDE_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
   }), {
     provider: 'keenable',
-    mcpUrl: 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+    mcpUrl: 'https://api.keenable.ai/mcp?keenable_title=side-audio-bot',
     mcpToken: '',
     mcpTool: 'search_web_pages',
   })
   assert.equal(resolveWebSearchConfiguration({
     KEENABLE_API_KEY: 'keenable-key',
-    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'keenable',
+    SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'keenable',
   }).mcpToken, 'keenable-key')
   assert.deepEqual(resolveWebSearchConfiguration({
-    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'parallel',
-    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
+    SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'parallel',
+    SIDE_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOOL: 'search_web',
   }), {
     provider: 'parallel',
     mcpUrl: 'https://mcp.parallel.ai/mcp?tools=web_search',
@@ -143,10 +143,10 @@ test('uses a key-free fallback until the user configures a search provider', () 
   })
   assert.deepEqual(resolveWebSearchConfiguration({
     SPECSTREAM_API_KEY: 'specstream-key',
-    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'specstream',
-    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'web_search',
+    SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'specstream',
+    SIDE_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOOL: 'web_search',
   }), {
     provider: 'specstream',
     mcpUrl: 'https://api.specstream.ai/mcp',
@@ -154,8 +154,8 @@ test('uses a key-free fallback until the user configures a search provider', () 
     mcpTool: 'search_web',
   })
   assert.equal(resolveWebSearchConfiguration({
-    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'specstream',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
+    SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'specstream',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOKEN: 'search-key',
   }).mcpToken, '')
   assert.equal(resolveWebSearchConfiguration({
     SPECSTREAM_API_KEY: 'specstream-key',
@@ -168,28 +168,28 @@ test('uses a key-free fallback until the user configures a search provider', () 
   }).provider, 'so360')
   assert.equal(resolveWebSearchConfiguration({
     DASHSCOPE_API_KEY: 'dashscope-key',
-    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    SIDE_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
   }).mcpToken, '')
   assert.equal(resolveWebSearchConfiguration({
-    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
-    QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'none',
+    SIDE_AUDIO_WEB_SEARCH_MCP_URL: 'https://search.example/mcp',
+    SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'none',
   }).provider, 'none')
   assert.throws(
     () => resolveWebSearchConfiguration({
-      QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'unknown',
+      SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'unknown',
     }),
     /不支持的 Web Search Provider/,
   )
   assert.throws(
     () => resolveWebSearchConfiguration({
-      QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'duckduckgo',
+      SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'duckduckgo',
     }),
     /不支持的 Web Search Provider/,
   )
 })
 
 test('uses the shared user data workspace for the default OpenCode workspace', () => {
-  const directory = resolve('/home/user/.config/qwaudio')
+  const directory = resolve('/home/user/.config/sideaudio')
   assert.equal(
     resolveBackendWorkspace('opencode', {}, directory),
     resolve(directory, 'workspace'),
@@ -209,19 +209,19 @@ test('uses only the explicit OPENCODE_WORKSPACE setting', () => {
 test('uses the default ACP Session mode unless a custom OpenCode Agent is explicit', () => {
   assert.equal(resolveOpenCodeCoordinatorAgent({}), '')
   assert.equal(resolveOpenCodeCoordinatorAgent({
-    OPENCODE_COORDINATOR_AGENT: 'qwen-audio-agent-backend',
+    OPENCODE_COORDINATOR_AGENT: 'side-audio-bot-backend',
   }), '')
   assert.equal(resolveOpenCodeCoordinatorAgent({
     OPENCODE_COORDINATOR_AGENT: 'custom-coordinator',
   }), 'custom-coordinator')
   assert.equal(resolveOpenCodeCoordinatorAgent({
-    QWEN_AUDIO_AGENT_BACKEND_AGENT: 'shared-agent',
+    SIDE_AUDIO_BOT_BACKEND_AGENT: 'shared-agent',
     OPENCODE_COORDINATOR_AGENT: 'custom-coordinator',
   }), 'shared-agent')
 })
 
 test('uses the shared user data workspace for the default Qoder workspace', () => {
-  const directory = resolve('/home/user/.config/qwaudio')
+  const directory = resolve('/home/user/.config/sideaudio')
   assert.equal(
     resolveBackendWorkspace('qoder', {}, directory),
     resolve(directory, 'workspace'),
@@ -229,7 +229,7 @@ test('uses the shared user data workspace for the default Qoder workspace', () =
 })
 
 test('shares one default workspace across additional backends', () => {
-  const directory = resolve('/home/user/.config/qwaudio')
+  const directory = resolve('/home/user/.config/sideaudio')
   for (const backend of ['hermes', 'kimi', 'codebuddy', 'codex', 'qwen', 'minimax', 'pi', 'muse']) {
     assert.equal(
       resolveBackendWorkspace(backend, {}, directory),
@@ -240,7 +240,7 @@ test('shares one default workspace across additional backends', () => {
 
 test('maps managed provider IDs while preserving backend-native model IDs', () => {
   assert.deepEqual(resolveBackendModels({
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
   }), {
     common: 'qwen3.7-plus',
     openCode: 'alibaba-cn/qwen3.7-plus',
@@ -287,7 +287,7 @@ test('ignores backend-native model variables as Gateway overrides', () => {
 
 test('treats legacy auto as no backend model override', () => {
   assert.deepEqual(resolveBackendModels({
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'AUTO',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'AUTO',
   }), {
     common: '',
     openCode: '',
@@ -310,7 +310,7 @@ test('treats legacy auto as no backend model override', () => {
 
 test('uses only the unified backend model override', () => {
   assert.deepEqual(resolveBackendModels({
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-max',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-max',
     OPENCODE_MODEL: 'custom-open/code-model',
   }), {
     common: 'qwen3.7-max',
@@ -334,7 +334,7 @@ test('uses only the unified backend model override', () => {
 
 test('preserves opaque backend model IDs outside managed provisioning', () => {
   const models = resolveBackendModels({
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'provider/model-id',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'provider/model-id',
   })
   assert.equal(models.openCode, 'alibaba-cn/model-id')
   assert.equal(models.openClaw, 'bailian/model-id')
@@ -348,10 +348,10 @@ test('preserves opaque backend model IDs outside managed provisioning', () => {
 test('uses standard ACP model configuration for DeepSeek with its legacy alias as fallback', () => {
   assert.equal(resolveBackendModels({
     DEEPSEEK_HARNESS_MODEL: 'deepseek-v4-flash',
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-max',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-max',
   }).deepSeekHarness, 'qwen3.7-max')
   assert.equal(resolveBackendModels({
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'deepseek-v4-pro',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'deepseek-v4-pro',
   }).deepSeekHarness, 'deepseek-v4-pro')
   assert.equal(resolveBackendModels({
     DEEPSEEK_HARNESS_MODEL: 'deepseek-v4-flash',
@@ -361,19 +361,19 @@ test('uses standard ACP model configuration for DeepSeek with its legacy alias a
 test('uses the ACP model identifiers exposed by the managed DashScope profiles', () => {
   const models = protocol => resolveBackendModels({
     AGENT_PROTOCOL: protocol,
-    QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND: protocol,
+    SIDE_AUDIO_BOT_BAILIAN_REUSE_BACKEND: protocol,
     QWEN_AUDIO_REALTIME_API_KEY: 'test-key',
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
   })
-  assert.equal(models('minimax').minimax, 'custom_provider:qwaudio-bailian/qwen3.7-plus')
-  assert.equal(models('pi').pi, 'qwaudio-bailian/qwen3.7-plus')
-  assert.deepEqual(JSON.parse(models('deepseek').deepSeekHarness), ['qwaudio-bailian', 'qwen3.7-plus'])
+  assert.equal(models('minimax').minimax, 'custom_provider:sideaudio-bailian/qwen3.7-plus')
+  assert.equal(models('pi').pi, 'sideaudio-bailian/qwen3.7-plus')
+  assert.deepEqual(JSON.parse(models('deepseek').deepSeekHarness), ['sideaudio-bailian', 'qwen3.7-plus'])
   assert.equal(models('hermes').hermes, '', 'Hermes uses the model selected by its managed profile')
   assert.equal(resolveBackendModels({
     AGENT_PROTOCOL: 'codebuddy',
     CODEBUDDY_API_KEY: 'existing-native-key',
-    QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND: 'codebuddy',
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDE_AUDIO_BOT_BAILIAN_REUSE_BACKEND: 'codebuddy',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
     QWEN_AUDIO_REALTIME_API_KEY: 'test-key',
   }).codeBuddy, 'custom-local:qwen3.7-plus')
 })
@@ -435,9 +435,9 @@ test('reads progress announcement interval with a 60s default and 1s floor', t =
       encoding: 'utf8',
       env: {
         ...process.env,
-        QWAUDIO_CONFIG_DIR: directory,
-        QWEN_AUDIO_AGENT_RUNTIME_ROOT: directory,
-        QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS: value,
+        SIDEAUDIO_CONFIG_DIR: directory,
+        SIDE_AUDIO_BOT_RUNTIME_ROOT: directory,
+        SIDE_AUDIO_BOT_ANNOUNCEMENT_INTERVAL_MS: value,
       },
     })
     assert.equal(JSON.parse(output), expected)

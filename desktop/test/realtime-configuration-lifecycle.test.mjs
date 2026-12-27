@@ -15,7 +15,7 @@ import { updateRealtimeModelConfig } from '../../cli/src/config-command.mjs'
 import { assertGatewaySetup, gatewaySetupStatus } from '../../shared/gateway/setup.mjs'
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'qwaudio-realtime-lifecycle-'))
+  const root = mkdtempSync(join(tmpdir(), 'sideaudio-realtime-lifecycle-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const env = {}
   const options = { configDir: join(root, 'config'), clientDir: join(root, 'desktop'), env }
@@ -27,7 +27,7 @@ function cliConfiguration(root, configDir) {
   const source = `
     import { loadRuntimeEnvironment, requireRealtimeFrontendConfiguration } from ${JSON.stringify(new URL('../../shared/runtime-environment.mjs', import.meta.url).href)};
     import { resolveRealtimeFrontendConfiguration } from ${JSON.stringify(new URL('../../shared/realtime-provider-catalog.mjs', import.meta.url).href)};
-    const env = { QWAUDIO_CONFIG_DIR: ${JSON.stringify(configDir)} };
+    const env = { SIDEAUDIO_CONFIG_DIR: ${JSON.stringify(configDir)} };
     loadRuntimeEnvironment({ root: ${JSON.stringify(root)}, env, readOnly: true });
     requireRealtimeFrontendConfiguration(env);
     process.stdout.write(JSON.stringify(resolveRealtimeFrontendConfiguration(env)));

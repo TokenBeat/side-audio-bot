@@ -27,7 +27,7 @@ C 组的 18 次中，5 次无可用语音转写、6 次朗读或生成内部协�
 在仓库根目录运行（凭据只放本机配置文件，不写入命令参数或结果）：
 
 ```sh
-QWAUDIO_CONFIG_DIR=/path/to/local-config-directory \
+SIDEAUDIO_CONFIG_DIR=/path/to/local-config-directory \
   node --env-file=/path/to/local-config-directory/config.env \
   experiments/permission-guidance/ab.mjs --repeats=3 --out=/path/to/output
 node experiments/permission-guidance/analyze.mjs /path/to/output/trials.jsonl

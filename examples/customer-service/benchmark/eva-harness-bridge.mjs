@@ -10,8 +10,8 @@ console.log = (...args) => console.error(...args)
 const [origin, token, runtimeRoot] = process.argv.slice(2)
 if (!origin || !token || !runtimeRoot) throw new Error('Usage: eva-harness-bridge.mjs ORIGIN TOKEN RUNTIME_ROOT')
 mkdirSync(runtimeRoot, { recursive: true })
-process.env.QWAUDIO_CONFIG_DIR = runtimeRoot
-process.env.QWAUDIO_DATA_DIR = runtimeRoot
+process.env.SIDEAUDIO_CONFIG_DIR = runtimeRoot
+process.env.SIDEAUDIO_DATA_DIR = runtimeRoot
 process.env.NODE_ENV = 'test'
 process.env.CS_DOMAIN = 'airline'
 

@@ -7,7 +7,7 @@ It does not use OpenAI-hosted Responses delegation.
 
 ## Configuration
 
-Edit the user configuration file shown by `qwenaudio config`:
+Edit the user configuration file shown by `sideaudio config`:
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=openai
@@ -18,7 +18,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 # Example: select an installed and authenticated backend Agent.
 AGENT_PROTOCOL=qoder
-QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
+SIDE_AUDIO_BOT_BACKEND_PERMISSION_MODE=native
 ```
 
 Choose a [backend Agent](../backends/overview.md) and complete its own setup
@@ -38,7 +38,7 @@ overrides. The former `GPT_LIVE_1_DELEGATION_MODEL` setting is no longer used.
 
 Desktop exposes these settings under **Voice frontend → OpenAI → GPT-Live 1**.
 Restart a terminal Gateway after editing the file; for an installed service,
-run `qwenaudio gateway restart`.
+run `sideaudio gateway restart`.
 
 ### Optional timing settings
 
@@ -98,7 +98,7 @@ Live's concise policy lives in `config/frontend-agent/LIVE_PROMPT.md`, separate
 from the tool-based `PROMPT.md`. Both reuse the same assistant profile, supplied
 memory context, and runtime context. Live does not include instructions to call
 frontend tools that it cannot use. To customize it, place `LIVE_PROMPT.md` in
-`QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR`; if that file is absent, the packaged Live
+`SIDE_AUDIO_BOT_FRONTEND_PROMPT_DIR`; if that file is absent, the packaged Live
 policy is used. A present but empty or unreadable file is an error.
 
 ## Inputs and delivery

@@ -2,13 +2,13 @@
 
 The voice frontend handles realtime conversation; the backend Agent executes work. You can choose them independently.
 
-Keep provider selection, credentials, endpoints, and the selected model in the `config.env` shown by `qwenaudio config`. Desktop's voice frontend settings edit these connection settings and select from the framework's supported models. Model definitions and adaptation parameters are maintained in code.
+Keep provider selection, credentials, endpoints, and the selected model in the `config.env` shown by `sideaudio config`. Desktop's voice frontend settings edit these connection settings and select from the framework's supported models. Model definitions and adaptation parameters are maintained in code.
 
 ## Choose a Service
 
 | Service | Provider value | Required configuration or preparation | Guide |
 | --- | --- | --- | --- |
-| Qwen Audio / Audio Live / Omni | `dashscope` (default) | DashScope API key; Audio Live and Omni 3.8 also require a workspace-specific URL | [Audio Realtime](../voice-frontends/qwen-audio-realtime.md) / [Audio Live](../voice-frontends/qwen-audio-live.md) / [Omni vision](../voice-frontends/qwen-omni-realtime.md) |
+| Side Audio / Audio Live / Omni | `dashscope` (default) | DashScope API key; Audio Live and Omni 3.8 also require a workspace-specific URL | [Audio Realtime](../voice-frontends/qwen-audio-realtime.md) / [Audio Live](../voice-frontends/qwen-audio-live.md) / [Omni vision](../voice-frontends/qwen-omni-realtime.md) |
 | StepAudio 3 | `stepfun` | StepFun API key | [StepFun](../voice-frontends/stepfun.md) |
 | OpenAI | `openai` | OpenAI API key | [GPT Realtime](../voice-frontends/openai-realtime.md) / [GPT Live](../voice-frontends/gpt-live-1.md) |
 | Google | `google` | Google API key | [Gemini Live](../voice-frontends/google-live.md) |
@@ -62,7 +62,7 @@ Provider defaults:
 | `speech-to-speech` | Set upstream | `ws://127.0.0.1:8765/v1/realtime` |
 | `minicpm-o` | Set upstream | `ws://127.0.0.1:8006/v1/realtime?mode=audio` |
 
-With `openai`, selecting `gpt-live-1` instead uses `wss://api.openai.com/v1/live/sessions` by default. Desktop keeps the API key when switching models within the same provider and clears URL/voice overrides when the protocol adapter changes; `qwenaudio config set --realtime-model` applies the same cross-protocol reset. If editing the configuration file directly, clear or replace those overrides yourself.
+With `openai`, selecting `gpt-live-1` instead uses `wss://api.openai.com/v1/live/sessions` by default. Desktop keeps the API key when switching models within the same provider and clears URL/voice overrides when the protocol adapter changes; `sideaudio config set --realtime-model` applies the same cross-protocol reset. If editing the configuration file directly, clear or replace those overrides yourself.
 
 For speech-to-speech and MiniCPM-o, leave model and voice empty: the upstream service controls them. Set the API key only if that service requires a Bearer token. Qwen3.8 Omni requires an explicit [workspace-specific URL](../voice-frontends/qwen-omni-realtime.md#setup), not the public DashScope default. [Qwen Audio Live](../voice-frontends/qwen-audio-live.md#configuration) also uses a workspace endpoint, with the `/live` path. Uniform configuration does not change each service's protocol or capability limits; the Provider adapter handles those differences.
 
@@ -102,7 +102,7 @@ The framework currently supports only audio input for Seed Realtime 1.0, with fu
 
 ## Select a Supported Model
 
-The model list is maintained by the framework. Desktop and `qwenaudio config show` use this same list; choose a model for the selected provider in Desktop or set `QWEN_AUDIO_REALTIME_MODEL`. Leave it empty to use the provider default. For example, with `dashscope` selected, use `qwen-audio-3.1-realtime-flash` to switch to the built-in 3.1 Flash model. The default remains 3.1 Plus.
+The model list is maintained by the framework. Desktop and `sideaudio config show` use this same list; choose a model for the selected provider in Desktop or set `QWEN_AUDIO_REALTIME_MODEL`. Leave it empty to use the provider default. For example, with `dashscope` selected, use `qwen-audio-3.1-realtime-flash` to switch to the built-in 3.1 Flash model. The default remains 3.1 Plus.
 
 An unsupported model ID is a configuration error. User configuration cannot add models, redefine existing models, or change their API bindings, capabilities, turn detection, or integration constraints. These are fixed by the framework's model support. The existing `QWEN_AUDIO_REALTIME_VOICE` and session-scoped voice overrides still work; choose a voice compatible with the selected model.
 
@@ -110,15 +110,15 @@ The list describes implemented support, not live service availability or account
 
 ## Apply and Verify
 
-1. Click Apply in Desktop. For a terminal Gateway, stop and restart it. For an installed background service, run `qwenaudio gateway restart`.
+1. Click Apply in Desktop. For a terminal Gateway, stop and restart it. For an installed background service, run `sideaudio gateway restart`.
 2. Connect a client and check that the voice frontend is connected.
 3. Speak and confirm that audio plays. If you need tools, also test search or a simple backend request.
 
 To inspect the configured provider and supported model list:
 
 ```bash
-qwenaudio config show
-qwenaudio config set --realtime-model qwen-audio-3.1-realtime-flash
+sideaudio config show
+sideaudio config set --realtime-model qwen-audio-3.1-realtime-flash
 ```
 
 `config set` changes the current provider's model; it neither switches providers nor restarts the Gateway. Remote clients use the remote Gateway's settings, not local model settings.

@@ -50,7 +50,7 @@ test('写工具前台不可调用；令牌撤销和超时后不可提交', async
 })
 
 test('Python 无法启动时清理请求，关闭后不允许复活', async () => {
-  const provider = new TauScenarios({ root: '/unused', python: '/missing-qwen-tau-python' })
+  const provider = new TauScenarios({ root: '/unused', python: '/missing-sideaudio-tau--python' })
   await assert.rejects(provider.load({ domain: 'retail' }), /ENOENT/)
   assert.equal(provider.pending.size, 0)
   assert.equal(provider.loading, 0)

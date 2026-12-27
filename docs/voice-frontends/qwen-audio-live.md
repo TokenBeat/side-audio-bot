@@ -7,7 +7,7 @@ results. It does not use DashScope-hosted Responses execution.
 
 ## Configuration
 
-Edit the user configuration file shown by `qwenaudio config`:
+Edit the user configuration file shown by `sideaudio config`:
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=dashscope
@@ -18,7 +18,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 # Example: choose an installed and authenticated backend Agent.
 AGENT_PROTOCOL=qoder
-QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
+SIDE_AUDIO_BOT_BACKEND_PERMISSION_MODE=native
 ```
 
 Replace `<WorkspaceId>` with the Beijing workspace that has access to Live,
@@ -31,7 +31,7 @@ In Desktop, choose **Voice frontend → DashScope → Qwen Audio 3.1 Live**, the
 fill in the workspace URL. The provider stays `dashscope`; protocol selection
 is internal. When switching from Realtime, replace the URL and clear any
 incompatible voice override. A terminal Gateway must be restarted after editing
-the file; for an installed service, run `qwenaudio gateway restart`.
+the file; for an installed service, run `sideaudio gateway restart`.
 
 | Setting | This integration |
 | --- | --- |
@@ -140,7 +140,7 @@ for the existing authorization policies.
 The shared `config/frontend-agent/LIVE_PROMPT.md` supplies the Live policy;
 assistant profile, supplied memory, and runtime context reuse the existing
 composition. It does not inherit instructions to call unavailable frontend
-tools. A custom `LIVE_PROMPT.md` in `QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR`
+tools. A custom `LIVE_PROMPT.md` in `SIDE_AUDIO_BOT_FRONTEND_PROMPT_DIR`
 overrides the packaged policy; a missing file falls back to the packaged one.
 
 Session settings are sent when establishing the connection. The service rejects

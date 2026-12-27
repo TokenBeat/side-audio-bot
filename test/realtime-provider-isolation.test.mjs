@@ -10,7 +10,7 @@ import { createSettingsStore } from '../desktop/src/settings-store.mjs'
 import { resolveConfigModel, updateRealtimeModelConfig } from '../cli/src/config-command.mjs'
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'qwaudio-provider-isolation-'))
+  const root = mkdtempSync(join(tmpdir(), 'sideaudio-provider-isolation-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const configDir = join(root, 'config')
   mkdirSync(configDir)

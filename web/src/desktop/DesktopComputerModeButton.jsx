@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { t } from '../i18n.js'
 
 export default function DesktopComputerModeButton() {
-  const desktop = window.qwenAudioAgentDesktop
+  const desktop = window.sideAudioBotDesktop
   const [enabled, setEnabled] = useState(null)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)

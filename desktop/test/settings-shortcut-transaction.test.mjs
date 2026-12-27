@@ -102,8 +102,8 @@ function assertRestored(desktop) {
   desktop.callbacks.get(PREVIOUS.wakeShortcut)()
   desktop.callbacks.get(PREVIOUS.micToggleShortcut)()
   assert.deepEqual(desktop.events, [
-    'qwen-audio-agent:lifecycle',
-    'qwen-audio-agent:mic-toggle',
+    'side-audio-bot:lifecycle',
+    'side-audio-bot:mic-toggle',
   ])
 }
 

@@ -7,7 +7,7 @@ function clean(value) {
 
 export function usesAutomaticBackendConfiguration(id, env) {
   if (backendVoiceReuse(id, env)) return true
-  const model = clean(env.QWEN_AUDIO_AGENT_BACKEND_MODEL).toLowerCase()
+  const model = clean(env.SIDE_AUDIO_BOT_BACKEND_MODEL).toLowerCase()
   return (
     ['opencode', 'openclaw'].includes(id)
     && Boolean(clean(env.DASHSCOPE_API_KEY))

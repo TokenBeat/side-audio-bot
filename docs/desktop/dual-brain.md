@@ -18,7 +18,7 @@ using visual models that support the Chat Completions API.
    **Move sensitive content off the primary display first.** The service receives screenshots
    and transcripts.
 4. In **System Settings → Privacy & Security**, grant **Screen Recording** and **Accessibility**
-   to **Qwen Audio Agent**. Voice input also requires microphone access. The packaged app captures
+   to **Side Audio Bot**. Voice input also requires microphone access. The packaged app captures
    the display and sends mouse and keyboard events directly. When running from source, look for
    **Electron** in the Accessibility list.
 
@@ -43,8 +43,8 @@ npm run desktop
 - `npm run desktop:build:local` creates an ad hoc signed macOS installer. Release builds use the
   existing signing workflow.
 - You can select Skydive without setting environment variables. To enable it at launch after setup,
-  configure the visual service and set `QWEN_AUDIO_COMPUTER_USE=1`. It defaults to off.
-- Set `QWEN_AUDIO_COMPUTER_BASE_URL` and `QWEN_AUDIO_COMPUTER_API_KEY` together. If both are absent,
+  configure the visual service and set `SIDE_AUDIO_COMPUTER_USE=1`. It defaults to off.
+- Set `SIDE_AUDIO_COMPUTER_BASE_URL` and `SIDE_AUDIO_COMPUTER_API_KEY` together. If both are absent,
   Skydive uses `DASHSCOPE_API_KEY` and the default DashScope endpoint, which you can override with
   `DASHSCOPE_BASE_URL`. Credentials and endpoints from the two groups stay separate.
 - The action and review roles use the same vision model by default. The client requests
@@ -64,7 +64,7 @@ mechanism for those actions.
 
 ```mermaid
 sequenceDiagram
- participant F as Qwen Audio voice frontend
+ participant F as Side Audio voice frontend
  participant I as SkydiveInteraction
  participant G as Skydive Agent
  participant A as Action model
@@ -170,7 +170,7 @@ audio event localization.
 The frontend combines `config/frontend-agent/SKYDIVE_PROMPT.md` with the persona and runtime
 environment to form a fixed prompt. It omits desktop state and stays unchanged when execution
 phases change or the user starts speaking. To override the built-in rules, put a file of the same
-name in `QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR`. If absent, the bundled Skydive rules apply.
+name in `SIDE_AUDIO_BOT_FRONTEND_PROMPT_DIR`. If absent, the bundled Skydive rules apply.
 The regular frontend loads `PROMPT.md` and `LIVE_PROMPT.md` independently.
 
 Through `session.update`, the Gateway sets `session.tools` to a single parameterless tool,
@@ -247,13 +247,13 @@ separate. Changing the endpoint requires entering the key again. The embedded Ga
 key in its private local configuration file. Leave the key blank to keep the existing value.
 Applying changes restarts the embedded Gateway.
 
-In `config.env`, `QWEN_AUDIO_COMPUTER_MODEL` selects the vision model. Skydive still reads
-`QWEN_AUDIO_COMPUTER_FAST_MODEL` from older configurations. The following optional settings are
+In `config.env`, `SIDE_AUDIO_COMPUTER_MODEL` selects the vision model. Skydive still reads
+`SIDE_AUDIO_COMPUTER_FAST_MODEL` from older configurations. The following optional settings are
 commented out in `.env.example`. Set them manually in `config.env` and restart the desktop app.
 
-- `QWEN_AUDIO_COMPUTER_SLOW_MODEL` overrides the model for reviews only. Leave it unset to follow
+- `SIDE_AUDIO_COMPUTER_SLOW_MODEL` overrides the model for reviews only. Leave it unset to follow
   the vision model.
-- `QWEN_AUDIO_COMPUTER_FAST_FRAMES` and `QWEN_AUDIO_COMPUTER_SLOW_FRAMES` limit recent screenshots
+- `SIDE_AUDIO_COMPUTER_FAST_FRAMES` and `SIDE_AUDIO_COMPUTER_SLOW_FRAMES` limit recent screenshots
   to 5 for actions and 10 for reviews by default. Each accepts 1–32 decision frames. A window of
   N consecutive frames spans about N−1 decision intervals. File settings take precedence.
 

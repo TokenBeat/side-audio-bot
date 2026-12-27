@@ -74,7 +74,7 @@ test('does not resolve the node sibling npx-cli.js against the CWD', () => {
     platform: 'win32',
     find: () => '',
     exists: path => path === 'node_modules\\npm\\bin\\npx-cli.js',
-    execPath: 'C:\\app\\Qwen Audio.exe',
+    execPath: 'C:\\app\\Side Audio.exe',
   }), { command: 'npx', args })
 
   // execPath 是 node.exe 时回退锚点仍可用：旁路候选按绝对路径解析。
@@ -173,7 +173,7 @@ test('runs the pinned skills.sh package through npx argv', () => {
 
   // 版本可用环境变量覆盖（对齐 *_PACKAGE 惯例）。
   assert.equal(
-    skillsCliPackage({ QWEN_AUDIO_AGENT_SKILLS_CLI_PACKAGE: 'skills@9.9.9' }),
+    skillsCliPackage({ SIDE_AUDIO_BOT_SKILLS_CLI_PACKAGE: 'skills@9.9.9' }),
     'skills@9.9.9',
   )
   assert.match(skillsCliPackage({}), /^skills@\d/)
@@ -201,7 +201,7 @@ test('starts npx on Windows without a shell', {
   try {
     assert.throws(
       () => runSkillsCli(['--version'], {
-        packageSpec: 'qwen-audio-agent-missing-package@0.0.0',
+        packageSpec: 'side-audio-bot-missing-package@0.0.0',
       }),
       error => {
         assert.doesNotMatch(error.message, /skills CLI 启动失败/)
@@ -320,7 +320,7 @@ test('every backend definition declares its skills contract', () => {
 })
 
 function lockFixture(skills) {
-  const homeDirectory = mkdtempSync(join(tmpdir(), 'qwaudio-skill-home-'))
+  const homeDirectory = mkdtempSync(join(tmpdir(), 'sideaudio-skill-home-'))
   if (skills) {
     mkdirSync(resolve(homeDirectory, '.agents'), { recursive: true })
     writeFileSync(

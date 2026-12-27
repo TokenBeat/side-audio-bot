@@ -10,7 +10,7 @@ import {
 } from '../../../server/src/voice/announcement/progress-announcement-manager.mjs'
 
 export const EXECUTION_RECEIPT_SCHEMA =
-  'qwen-audio-agent/customer-service-execution-receipt@1'
+  'side-audio-bot/customer-service-execution-receipt@1'
 
 export function executionReceiptFromArtifacts(artifacts = []) {
   for (const artifact of artifacts) {

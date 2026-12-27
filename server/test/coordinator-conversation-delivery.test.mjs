@@ -197,7 +197,7 @@ test('ACP acknowledges conversation on first update or result, never before fail
 })
 
 test('registry restoration retains per-frontend-session cursors without re-sending old dialogue', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'qwaudio-conversation-delivery-'))
+  const directory = await mkdtemp(join(tmpdir(), 'sideaudio-conversation-delivery-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const sessionStatePath = join(directory, 'sessions.json')
   const first = harness(t, { sessionStatePath })

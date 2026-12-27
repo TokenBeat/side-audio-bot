@@ -1,5 +1,5 @@
 {
-  "name": "qwen-audio-agent-digital-human-example",
+  "name": "side-audio-bot-digital-human-example",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -27,11 +27,11 @@
     "playwright": "^1.63.0"
   },
   "peerDependencies": {
-    "qwen-audio-agent": "^2.1.0",
+    "side-audio-bot": "^2.1.0",
     "electron": "^43.8.1"
   },
   "peerDependenciesMeta": {
-    "qwen-audio-agent": {
+    "side-audio-bot": {
       "optional": true
     },
     "electron": {

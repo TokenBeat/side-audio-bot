@@ -7,6 +7,6 @@ test('bundled assets use the fixed native origins supported by each platform', (
     new URL('../capacitor.config.json', import.meta.url), 'utf8',
   ))
   // WKWebView cannot register HTTP(S) as a custom resource scheme.
-  assert.equal(`${server.iosScheme}://${server.hostname}`, 'capacitor://qwaudio.local')
-  assert.equal(`${server.androidScheme}://${server.hostname}`, 'https://qwaudio.local')
+  assert.equal(`${server.iosScheme}://${server.hostname}`, 'capacitor://sideaudio.local')
+  assert.equal(`${server.androidScheme}://${server.hostname}`, 'https://sideaudio.local')
 })

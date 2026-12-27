@@ -14,7 +14,7 @@ index 50bd692..9bc57f5 100644
 +                .appendingPathComponent("ocu.sock").path
 +        }
 +        let name = environment["OPEN_COMPUTER_USE_ACCESSIBILITY_ONLY"] == "1"
-+            ? "open-computer-use-qwenaudio-permissions.sock" : "open-computer-use-agent.sock"
++            ? "open-computer-use-sideaudio-permissions.sock" : "open-computer-use-agent.sock"
 +        return FileManager.default.temporaryDirectory
 +            .appendingPathComponent(name)
              .standardizedFileURL
@@ -179,7 +179,7 @@ index 255b335..e88ec4d 100644
 +            ? PermissionDiagnostics.current().accessibilityTrusted : PermissionSupport.accessibilityTrusted
 +        guard accessibilityTrusted else {
 +            let instructions = hostCaptureSocket == nil ? "Run `open-computer-use doctor` and grant access to Open Computer Use."
-+                : "Open Qwen Audio Agent's Computer Use permissions and grant Accessibility to Open Computer Use."
++                : "Open Side Audio Bot's Computer Use permissions and grant Accessibility to Open Computer Use."
 +            throw ComputerUseError.permissionDenied("Accessibility permission is required. \(instructions)")
          }
  
@@ -297,7 +297,7 @@ index f72efa9..56eaab7 100644
  
 +    private func requireScreenshotForCoordinates(_ snapshot: AppSnapshot) throws {
 +        if hostCaptureSocket != nil && snapshot.screenshotPNGData == nil {
-+            throw ComputerUseError.stateUnavailable("Screenshot coordinates require a Qwen Audio Agent window image. Grant Screen Recording to Qwen Audio Agent and run get_app_state again, or use an accessibility element index.")
++            throw ComputerUseError.stateUnavailable("Screenshot coordinates require a Side Audio Bot window image. Grant Screen Recording to Side Audio Bot and run get_app_state again, or use an accessibility element index.")
 +        }
 +    }
 +
@@ -309,7 +309,7 @@ index f72efa9..56eaab7 100644
          if let screenshotPNGData = snapshot.screenshotPNGData {
              content.append(.pngImage(screenshotPNGData))
 +        } else if hostCaptureSocket != nil && snapshot.mode == .accessibility {
-+            content.append(.text("Window image unavailable. Screen Recording is managed by Qwen Audio Agent. You can still use accessibility element indices."))
++            content.append(.text("Window image unavailable. Screen Recording is managed by Side Audio Bot. You can still use accessibility element indices."))
          }
 -        return ToolCallResult(content: content)
 +        return ToolCallResult(content: content,

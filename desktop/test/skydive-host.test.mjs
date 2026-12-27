@@ -56,7 +56,7 @@ test('macOS packaged Skydive uses the app process for both authorization and inp
   const hotkey = { op: 'hotkey', keys: ['cmd', 'space'] }
   const denied = await send(hotkey)
   assert.equal(denied.errorCode, 'input_permission_denied')
-  assert.match(denied.error, /Qwen Audio Agent/)
+  assert.match(denied.error, /Side Audio Bot/)
   assert.doesNotMatch(denied.error, /Electron/)
   assert.equal(await host.permission(true), 'granted')
   assert.equal((await send(hotkey)).error, undefined)

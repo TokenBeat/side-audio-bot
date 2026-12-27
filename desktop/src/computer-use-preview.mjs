@@ -20,15 +20,15 @@ const permissionLabels = {
   screenRecording: '需要屏幕录制权限',
 }
 const channels = {
-  activity: 'qwen-audio-agent:computer-use-activity',
-  load: 'qwen-audio-agent:computer-use-load',
-  set: 'qwen-audio-agent:computer-use-set-preview',
-  skinColor: 'qwen-audio-agent:computer-use-skin-color',
-  frame: 'qwen-audio-agent:computer-use-preview-frame',
-  ready: 'qwen-audio-agent:computer-use-preview-ready',
-  close: 'qwen-audio-agent:computer-use-preview-close',
-  capture: 'qwen-audio-agent:computer-use-preview-capture',
-  captured: 'qwen-audio-agent:computer-use-preview-captured',
+  activity: 'side-audio-bot:computer-use-activity',
+  load: 'side-audio-bot:computer-use-load',
+  set: 'side-audio-bot:computer-use-set-preview',
+  skinColor: 'side-audio-bot:computer-use-skin-color',
+  frame: 'side-audio-bot:computer-use-preview-frame',
+  ready: 'side-audio-bot:computer-use-preview-ready',
+  close: 'side-audio-bot:computer-use-preview-close',
+  capture: 'side-audio-bot:computer-use-preview-capture',
+  captured: 'side-audio-bot:computer-use-preview-captured',
 }
 
 const isWindowId = id => Number.isInteger(id) && id > 0 && id <= 0xffffffff

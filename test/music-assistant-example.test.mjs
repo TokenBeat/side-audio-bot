@@ -34,7 +34,7 @@ async function runVerify(t, handleConnection, { token = '', rejectUpgrade = fals
 
   const child = spawn(process.execPath, [verifyPath, `ws://127.0.0.1:${server.address().port}`], {
     // Do not inherit developer credentials or Node startup options into the CLI.
-    env: { QWEN_AUDIO_GATEWAY_ACCESS_TOKEN: token },
+    env: { SIDE_AUDIO_GATEWAY_ACCESS_TOKEN: token },
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 15000,
   })

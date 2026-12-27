@@ -3,7 +3,7 @@
 English | [中文](README_ZH.md)
 
 Server-side configuration example for music conversation and voice-controlled playback.
-It combines the standard qwen-audio-agent Gateway with a music companion persona and the
+It combines the standard side-audio-bot Gateway with a music companion persona and the
 external [VoiceAgent-MoeKoeMusic-Mobile](https://github.com/juhayna-zh/VoiceAgent-MoeKoeMusic-Mobile)
 client. It demonstrates Frontend Profile injection and [GCP 7.0](../../docs/gateway-protocol.md)
 client-owned tools, without core changes or extra server dependencies. The mobile App and
@@ -63,15 +63,15 @@ function-calling. When the model decides to call one, the Gateway sends a
 | `web_search` | web search, returns summaries with source citations |
 | `fetch_url` | fetch the body of a given URL |
 
-> Disable the built-in retrieval tools with `QWEN_AUDIO_WEB_TOOLS_ENABLED=false`; configure
-> the search provider with `QWEN_AUDIO_WEB_SEARCH_PROVIDER` (see the repo-root `.env.example`
+> Disable the built-in retrieval tools with `SIDE_AUDIO_WEB_TOOLS_ENABLED=false`; configure
+> the search provider with `SIDE_AUDIO_WEB_SEARCH_PROVIDER` (see the repo-root `.env.example`
 > and the configuration docs).
 
 ## Architecture and boundaries
 
 | Part | Responsibility | Location |
 | --- | --- | --- |
-| qwen-audio-agent Gateway | Sessions, voice provider (DashScope Realtime), VAD, audio transcoding, persona injection, built-in retrieval, mapping client tools into function-calling | This checkout's standard Gateway process |
+| side-audio-bot Gateway | Sessions, voice provider (DashScope Realtime), VAD, audio transcoding, persona injection, built-in retrieval, mapping client tools into function-calling | This checkout's standard Gateway process |
 | This example | Environment wiring and Frontend Profile persona files | [start.mjs](start.mjs), [frontend-profile.json](frontend-profile.json) |
 | Mobile client | Microphone capture, PCM playback, UI, **registers and executes the player tools** | Separate repo [VoiceAgent-MoeKoeMusic-Mobile](https://github.com/juhayna-zh/VoiceAgent-MoeKoeMusic-Mobile) |
 
@@ -106,12 +106,12 @@ The external App targets iOS/Android and needs the corresponding native build to
 
 ```bash
 # Terminal 1, from the parent directory of this checkout
-cd qwen-audio-agent
+cd side-audio-bot
 npm ci
 cp -n examples/music-assistant/.env.example examples/music-assistant/.env
 # Edit the example .env: fill in QWEN_AUDIO_REALTIME_API_KEY.
 # For a physical phone, also set HOST=0.0.0.0 and
-# QWEN_AUDIO_GATEWAY_ACCESS_TOKEN (a random token of >= 24 characters).
+# SIDE_AUDIO_GATEWAY_ACCESS_TOKEN (a random token of >= 24 characters).
 # Optional: AGENT_PROTOCOL=none to avoid using an existing backend Agent.
 npm run example:music-assistant        # starts the Gateway, default ws://127.0.0.1:3101
 ```
@@ -144,7 +144,7 @@ Open the App's **Settings** screen and fill in the voice-assistant connection in
 | Field | What to enter |
 | --- | --- |
 | **Gateway address** | The backend ws address, of the form `ws://<backend-host-IP>:3101` — enter up to the port only (the App appends `/api/realtime`). The iOS Simulator shares the Mac network stack, so use `ws://127.0.0.1:3101`. |
-| **Token** | The **same** value as `QWEN_AUDIO_GATEWAY_ACCESS_TOKEN` in the backend `.env`. **Loopback (Simulator / local) needs no token**; a phone or another machine must set it. |
+| **Token** | The **same** value as `SIDE_AUDIO_GATEWAY_ACCESS_TOKEN` in the backend `.env`. **Loopback (Simulator / local) needs no token**; a phone or another machine must set it. |
 
 Physical-device / cross-machine notes:
 
@@ -168,10 +168,10 @@ stop the Gateway with Ctrl+C in Terminal 1. This does not erase persisted data.
 | `QWEN_AUDIO_REALTIME_API_KEY` | yes | - | DashScope Realtime credential; stays on the Gateway |
 | `QWEN_AUDIO_REALTIME_PROVIDER` | fixed | `dashscope` | Enforced by this example's launcher |
 | `QWEN_AUDIO_REALTIME_MODEL` | no | `qwen-audio-3.1-realtime-plus` | Voice model |
-| `QWEN_AUDIO_FRONTEND_PROFILE` | no | this example's `frontend-profile.json` | Override in the shell or example `.env` to swap personas |
+| `SIDE_AUDIO_FRONTEND_PROFILE` | no | this example's `frontend-profile.json` | Override in the shell or example `.env` to swap personas |
 | `HOST` / `PORT` | no | `127.0.0.1` / `3101` | Listen address; set `HOST=0.0.0.0` for physical devices |
-| `QWEN_AUDIO_GATEWAY_ACCESS_TOKEN` | yes for remote | - | Fixed access key (≥ 24 chars); clients send it via `Authorization: Bearer` |
-| `QWEN_AUDIO_WEB_TOOLS_ENABLED` | no | `true` | Disable the built-in retrieval tools (`web_search` / `fetch_url`) |
+| `SIDE_AUDIO_GATEWAY_ACCESS_TOKEN` | yes for remote | - | Fixed access key (≥ 24 chars); clients send it via `Authorization: Bearer` |
+| `SIDE_AUDIO_WEB_TOOLS_ENABLED` | no | `true` | Disable the built-in retrieval tools (`web_search` / `fetch_url`) |
 | `AGENT_PROTOCOL` | no | inherited; otherwise none | Not needed for music tools; set `none` explicitly to disable an existing backend |
 
 For ordinary settings, precedence is shell environment > example `.env` > repository
@@ -185,12 +185,12 @@ The standard Gateway persists data; this example is not an isolated or ephemeral
 
 | Data | Default location |
 | --- | --- |
-| Shared settings, persona, identity | `~/.config/qwaudio/config.env`, `ASSISTANT.md`, `identity.env` |
-| Preferences, memory, notes | `~/.config/qwaudio/data/` |
-| Gateway task/session state and logs | `~/.config/qwaudio/state/` (logs in `state/logs/`) |
+| Shared settings, persona, identity | `~/.config/sideaudio/config.env`, `ASSISTANT.md`, `identity.env` |
+| Preferences, memory, notes | `~/.config/sideaudio/data/` |
+| Gateway task/session state and logs | `~/.config/sideaudio/state/` (logs in `state/logs/`) |
 
-`QWAUDIO_CONFIG_DIR` (or `XDG_CONFIG_HOME`) changes the product root;
-`QWAUDIO_DATA_DIR`, `QWAUDIO_STATE_DIR`, and `QWAUDIO_CACHE_DIR` override individual directories.
+`SIDEAUDIO_CONFIG_DIR` (or `XDG_CONFIG_HOME`) changes the product root;
+`SIDEAUDIO_DATA_DIR`, `SIDEAUDIO_STATE_DIR`, and `SIDEAUDIO_CACHE_DIR` override individual directories.
 Startup reuses existing files and creates missing standard files; it does not replace existing
 configuration with the example's settings. Memory, stored task/session state, and logs survive
 shutdown. What is recorded depends on the enabled features; see the shared configuration docs.
@@ -203,7 +203,7 @@ The App manages its own local storage. Local cleanup does not delete provider-si
 Keep `.env`, API keys, access tokens, and `identity.env` private. To clean up, stop the Gateway,
 confirm the effective paths, back up needed data, and remove only files/settings owned by this
 test. Deleting the example `.env` removes neither shared state nor credentials stored elsewhere;
-do not delete the shared `~/.config/qwaudio` tree, which may contain other assistants' data.
+do not delete the shared `~/.config/sideaudio` tree, which may contain other assistants' data.
 Remote retention is governed by the respective services.
 
 ## Validation and limitations
@@ -221,7 +221,7 @@ node examples/music-assistant/verify.mjs
 
 The regression tests should pass. The handshake check should print
 `verify ok: session.ready received`, the negotiated protocol/capabilities, and exit 0.
-For remote verification, export `QWEN_AUDIO_GATEWAY_ACCESS_TOKEN` in that terminal;
+For remote verification, export `SIDE_AUDIO_GATEWAY_ACCESS_TOKEN` in that terminal;
 `verify.mjs` does not load the example `.env`. A successful handshake does not verify
 DashScope audio, native App builds, or playback-tool execution.
 
@@ -255,7 +255,7 @@ Known limitations:
   [model catalog](../../shared/realtime-model-catalog.mjs)). The launcher fixes the provider to
   DashScope; another provider requires adapting the launcher and validating audio/tool support.
 - **Restore the default Gateway (no music persona)**: run `npm start` at the repository root without
-  this launcher, removing `QWEN_AUDIO_FRONTEND_PROFILE` from any shell/repository/user setting
+  this launcher, removing `SIDE_AUDIO_FRONTEND_PROFILE` from any shell/repository/user setting
   that still selects the music profile. Shared memory and other settings remain unchanged.
 
 ## Authors and acknowledgements

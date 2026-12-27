@@ -6,7 +6,7 @@ Gateway 通过已配置的后台 Agent 执行委派任务，再回传进度、�
 
 ## 配置
 
-编辑 `qwenaudio config` 显示的用户配置文件：
+编辑 `sideaudio config` 显示的用户配置文件：
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=dashscope
@@ -17,7 +17,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 # 示例：选择已经安装并完成登录的后台 Agent。
 AGENT_PROTOCOL=qoder
-QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
+SIDE_AUDIO_BOT_BACKEND_PERMISSION_MODE=native
 ```
 
 将 `<WorkspaceId>` 替换为已开通 Live 的北京业务空间 ID，并使用该空间对应的 API Key。
@@ -27,7 +27,7 @@ Live 必须使用业务空间专属地址，不能沿用 DashScope 公共 `/real
 
 桌面端选择 **语音前台 → DashScope → Qwen Audio 3.1 Live**，然后填写业务空间地址。
 供应商仍为 `dashscope`，无需另选协议。从 Realtime 切换时，应替换地址并清除不兼容的音色覆盖。
-终端 Gateway 修改文件后需重启；已安装的后台服务执行 `qwenaudio gateway restart`。
+终端 Gateway 修改文件后需重启；已安装的后台服务执行 `sideaudio gateway restart`。
 
 | 配置 | 本集成使用值 |
 | --- | --- |
@@ -104,7 +104,7 @@ Live 必须使用业务空间专属地址，不能沿用 DashScope 公共 `/real
 ## 提示词与限制
 
 Live 规则复用 `config/frontend-agent/LIVE_PROMPT.md`；人设、已提供的记忆与运行环境上下文
-沿用现有组合方式，不混入调用不可用前台工具的指令。在 `QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR`
+沿用现有组合方式，不混入调用不可用前台工具的指令。在 `SIDE_AUDIO_BOT_FRONTEND_PROMPT_DIR`
 放置 `LIVE_PROMPT.md` 可覆盖内置规则；缺少文件时使用内置版本。
 
 会话设置在建连时发送。服务不接受仅更新指令的 `session.update`，因此适配器声明

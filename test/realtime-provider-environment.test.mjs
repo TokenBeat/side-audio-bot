@@ -26,7 +26,7 @@ const legacyKeys = {
   'minicpm-o': ['MINICPM_O_AUTH_TOKEN', 'MINICPM_O_REALTIME_URL'],
 }
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'qwaudio-provider-env-'))
+  const root = mkdtempSync(join(tmpdir(), 'sideaudio-provider-env-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const configDir = join(root, 'config')
   mkdirSync(configDir)
@@ -34,7 +34,7 @@ function fixture(t) {
 }
 const encode = env => Object.entries(env).map(([key, value]) => key + '=' + value).join('\n') + '\n'
 function cliConfiguration({ root, configDir }, overrides = {}) {
-  const env = { QWAUDIO_CONFIG_DIR: configDir, ...overrides }
+  const env = { SIDEAUDIO_CONFIG_DIR: configDir, ...overrides }
   const loaded = loadRuntimeEnvironment({ root, env, readOnly: true })
   return { env, loaded, ...resolveRealtimeFrontendConfiguration(env) }
 }
@@ -257,9 +257,9 @@ test('Desktop saves only the active connection and does not overwrite backend ke
 test('generated template exposes the required key without masking higher-priority shell credentials', t => {
   const paths = fixture(t)
   const env = {
-    QWAUDIO_CONFIG_DIR: paths.configDir, QWAUDIO_DATA_DIR: join(paths.root, 'data'),
-    QWAUDIO_STATE_DIR: join(paths.root, 'state'), QWAUDIO_CACHE_DIR: join(paths.root, 'cache'),
-    QWAUDIO_WORKSPACE: join(paths.root, 'workspace'), DASHSCOPE_API_KEY: 'shell-key',
+    SIDEAUDIO_CONFIG_DIR: paths.configDir, SIDEAUDIO_DATA_DIR: join(paths.root, 'data'),
+    SIDEAUDIO_STATE_DIR: join(paths.root, 'state'), SIDEAUDIO_CACHE_DIR: join(paths.root, 'cache'),
+    SIDEAUDIO_WORKSPACE: join(paths.root, 'workspace'), DASHSCOPE_API_KEY: 'shell-key',
   }
   loadRuntimeEnvironment({ root: paths.root, env, generateSecret: false, prepareBackendRuntime: false })
   const content = readFileSync(paths.configPath, 'utf8')
@@ -267,19 +267,19 @@ test('generated template exposes the required key without masking higher-priorit
   const generated = parseEnv(content)
   const frontendDefaults = realtimeRuntimeEnvironment()
   assert.deepEqual(Object.fromEntries(Object.keys(frontendDefaults).map(key => [key, generated[key]])), frontendDefaults)
-  assert.equal(generated.QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE, 'native')
-  assert.equal(generated.QWEN_AUDIO_MEMORY_PROVIDER, 'markdown')
-  assert.equal(generated.QWEN_AUDIO_LOG_LEVEL, 'info')
-  assert.equal(generated.QWEN_AUDIO_LOG_MAX_BYTES, '10485760')
-  assert.equal(generated.QWEN_AUDIO_LOG_MAX_FILES, '5')
+  assert.equal(generated.SIDE_AUDIO_BOT_BACKEND_PERMISSION_MODE, 'native')
+  assert.equal(generated.SIDE_AUDIO_MEMORY_PROVIDER, 'markdown')
+  assert.equal(generated.SIDE_AUDIO_LOG_LEVEL, 'info')
+  assert.equal(generated.SIDE_AUDIO_LOG_MAX_BYTES, '10485760')
+  assert.equal(generated.SIDE_AUDIO_LOG_MAX_FILES, '5')
   assert.equal(generated.VOICEMEM_PYTHON, undefined, 'optional integration examples must not become active paths')
-  assert.match(content, /^# QWEN_AUDIO_COMPUTER_MODEL=deepseek-v4\.1-flash-1214$/m)
+  assert.match(content, /^# SIDE_AUDIO_COMPUTER_MODEL=deepseek-v4\.1-flash-1214$/m)
   for (const key of ['SLOW_MODEL', 'FAST_FRAMES', 'SLOW_FRAMES']) {
-    assert.match(content, new RegExp(`^# QWEN_AUDIO_COMPUTER_${key}=`, 'm'))
-    assert.equal(generated[`QWEN_AUDIO_COMPUTER_${key}`], undefined)
+    assert.match(content, new RegExp(`^# SIDE_AUDIO_COMPUTER_${key}=`, 'm'))
+    assert.equal(generated[`SIDE_AUDIO_COMPUTER_${key}`], undefined)
   }
-  assert.equal(generated.QWEN_AUDIO_GATEWAY_LAN, undefined, 'generating defaults must not enable remote access')
-  assert.equal(generated.QWEN_AUDIO_GATEWAY_TAILNET, undefined)
+  assert.equal(generated.SIDE_AUDIO_GATEWAY_LAN, undefined, 'generating defaults must not enable remote access')
+  assert.equal(generated.SIDE_AUDIO_GATEWAY_TAILNET, undefined)
   assert.match(content, /音色留空跟随模型/)
   assert.equal(cliConfiguration(paths).active.configured, false)
   assert.equal(cliConfiguration(paths, { DASHSCOPE_API_KEY: 'shell-key' }).credential, 'shell-key')

@@ -40,7 +40,7 @@ async function checkGateway(executable, archive) {
     env: {
       ...environment,
       ELECTRON_RUN_AS_NODE: '1',
-      QWAUDIO_CONFIG_DIR: configDirectory,
+      SIDEAUDIO_CONFIG_DIR: configDirectory,
       DASHSCOPE_API_KEY: 'sk-packaged-smoke-placeholder',
       AGENT_PROTOCOL: 'none',
       PORT: '0',
@@ -99,13 +99,13 @@ try {
       ? `mac${process.arch === 'x64' ? '' : `-${process.arch}`}`
       : `${process.platform === 'win32' ? 'win' : 'linux'}${process.arch === 'x64' ? '' : `-${process.arch}`}-unpacked`
     appDirectory = join(outputDirectory, platformDirectory,
-      ...(process.platform === 'darwin' ? ['Qwen Audio Agent.app'] : []))
+      ...(process.platform === 'darwin' ? ['Side Audio Bot.app'] : []))
   }
   const resources = process.platform === 'darwin'
     ? join(appDirectory, 'Contents/Resources') : join(appDirectory, 'resources')
   const executable = process.platform === 'darwin'
-    ? join(appDirectory, 'Contents/MacOS/Qwen Audio Agent')
-    : join(appDirectory, process.platform === 'win32' ? 'Qwen Audio Agent.exe' : 'qwen-audio-agent')
+    ? join(appDirectory, 'Contents/MacOS/Side Audio Bot')
+    : join(appDirectory, process.platform === 'win32' ? 'Side Audio Bot.exe' : 'side-audio-bot')
   const archive = join(resources, 'app.asar')
   const files = new Set(listPackage(archive).map(file => file.replaceAll('\\', '/')))
   for (const file of ['desktop/src/main.mjs', 'server/src/index.mjs', 'shared/runtime-paths.mjs', 'web/dist/index.html']) {
@@ -119,16 +119,16 @@ try {
     ]))
     assert.deepEqual(infoPlist.CFBundleLocalizations, ['en', 'zh-Hans'],
       'macOS must recognize both desktop interface languages')
-    assert.equal(infoPlist.CFBundleName, 'Qwen Audio Agent')
-    assert.equal(infoPlist.CFBundleDisplayName, 'Qwen Audio Agent')
-    assert.equal(infoPlist.CFBundleIdentifier, 'ai.qwenaudio.agent')
+    assert.equal(infoPlist.CFBundleName, 'Side Audio Bot')
+    assert.equal(infoPlist.CFBundleDisplayName, 'Side Audio Bot')
+    assert.equal(infoPlist.CFBundleIdentifier, 'ai.sideaudio.agent')
     for (const locale of infoPlist.CFBundleLocalizations) {
       const strings = JSON.parse(await run('/usr/bin/plutil', [
         '-convert', 'json', '-o', '-', join(resources, `${locale}.lproj/InfoPlist.strings`),
       ]))
-      assert.equal(strings.CFBundleDisplayName, 'Qwen Audio Agent',
+      assert.equal(strings.CFBundleDisplayName, 'Side Audio Bot',
         'The operating system should resolve the same application name in either language')
-      assert.equal(strings.CFBundleName, 'Qwen Audio Agent')
+      assert.equal(strings.CFBundleName, 'Side Audio Bot')
       assert.ok(strings.NSScreenCaptureUsageDescription)
       assert.ok(strings.NSMicrophoneUsageDescription)
     }
@@ -178,8 +178,8 @@ try {
     const helperInfo = JSON.parse(await run('/usr/bin/plutil', [
       '-convert', 'json', '-o', '-', join(helperBundle, 'Contents/Info.plist'),
     ]))
-    assert.equal(helperInfo.CFBundleDisplayName, 'Qwen Audio Agent')
-    assert.equal(helperInfo.CFBundleName, 'Qwen Audio Agent')
+    assert.equal(helperInfo.CFBundleDisplayName, 'Side Audio Bot')
+    assert.equal(helperInfo.CFBundleName, 'Side Audio Bot')
     assert.equal(helperInfo.CFBundleIdentifier, 'com.qwenlm.opencomputeruse',
       'Preserve the helper identity across existing installs')
     assert.equal(realpathSync(join(computerUseDirectory, 'Open Computer Use.app')), realpathSync(helperBundle),

@@ -6,7 +6,7 @@ import { flowPrompt } from './flows.mjs'
 import { AgentHistory } from './agent-history.mjs'
 
 const MAX_AGENT_ROUNDS = 8
-const EXECUTION_RECEIPT_SCHEMA = 'qwen-audio-agent/customer-service-execution-receipt@1'
+const EXECUTION_RECEIPT_SCHEMA = 'side-audio-bot/customer-service-execution-receipt@1'
 
 // 【为什么这份 prompt 是域无关的】
 // 第一版写死成零售：「你是零售客服的后台 Agent」「查订单、查款式库存由前台处理」

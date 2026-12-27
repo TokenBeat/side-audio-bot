@@ -1,4 +1,4 @@
-package com.qwenaudio.agent;
+package com.sideaudio.agent;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;

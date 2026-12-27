@@ -177,7 +177,7 @@ function callArguments(tool, query, limit, toolArguments = {}) {
 }
 
 function defaultClientFactory() {
-  return new Client({ name: 'qwen-audio-agent', version: PACKAGE_VERSION })
+  return new Client({ name: 'side-audio-bot', version: PACKAGE_VERSION })
 }
 
 function defaultTransportFactory(url, options) {
@@ -241,7 +241,7 @@ export class McpWebSearchProvider {
     const url = validateEndpoint(this.url, { hasToken: Boolean(this.token) })
     const client = this.clientFactory()
     const headers = {
-      'User-Agent': `qwen-audio-agent/${PACKAGE_VERSION}`,
+      'User-Agent': `side-audio-bot/${PACKAGE_VERSION}`,
       ...(this.token ? { authorization: `Bearer ${this.token}` } : {}),
     }
     const transport = this.transportFactory(url, {

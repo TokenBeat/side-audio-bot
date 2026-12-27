@@ -23,7 +23,7 @@ async function openedSocket(methods = {}) {
     async close() {},
     ...methods,
   }
-  const socket = pinnedTransport(plugin, profile).socket(socketUrl, ['qwaudio.gcp.v6'])
+  const socket = pinnedTransport(plugin, profile).socket(socketUrl, ['sideaudio.gcp.v6'])
   await once(socket, 'open')
   return socket
 }
@@ -58,7 +58,7 @@ test('routes ordered realtime frames and closes the native connection', async ()
     async send({ text }) { sent.push(text); emit({ type: 'message', id, text }) },
     async close() {},
   }, profile)
-  const socket = transport.socket('wss://192.168.1.3:3101/api/realtime', ['qwaudio.gcp.v6'])
+  const socket = transport.socket('wss://192.168.1.3:3101/api/realtime', ['sideaudio.gcp.v6'])
   await once(socket, 'open')
   const messages = []
   socket.addEventListener('message', event => messages.push(event.data))

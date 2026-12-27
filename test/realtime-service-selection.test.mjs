@@ -44,7 +44,7 @@ for (const service of services) {
     })
 
     test(`CLI saves ${alias} as ${service.provider} while preserving protocol settings`, t => {
-      const root = mkdtempSync(join(tmpdir(), 'qwaudio-service-selection-'))
+      const root = mkdtempSync(join(tmpdir(), 'sideaudio-service-selection-'))
       t.after(() => rmSync(root, { recursive: true, force: true }))
       const configPath = join(root, 'config.env')
       const saved = {

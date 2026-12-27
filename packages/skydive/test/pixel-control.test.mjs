@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createInput, pixelHost } from '@qwen-audio-agent/skydive/desktop'
+import { createInput, pixelHost } from '@side-audio-bot/skydive/desktop'
 
 // No Electron process or native addon is needed to exercise the input boundary.
 const view = { width: 640, height: 400, w: 1280, h: 800 }

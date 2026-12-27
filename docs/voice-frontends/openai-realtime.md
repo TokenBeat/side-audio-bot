@@ -1,13 +1,13 @@
 # OpenAI Realtime
 
-qwen-audio-agent can connect to OpenAI's Realtime WebSocket API as
+side-audio-bot can connect to OpenAI's Realtime WebSocket API as
 a cloud voice frontend. Gateway still owns frontend tools, memory, reminders,
 task delegation, and backend-Agent orchestration; the provider adapter only
 translates the OpenAI GA Realtime wire shape into the shared runtime.
 
 ## Configuration
 
-Edit the user configuration file shown by `qwenaudio config`:
+Edit the user configuration file shown by `sideaudio config`:
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=openai
@@ -31,7 +31,7 @@ the provider and model, not the adapter. Legacy provider values such as
 
 In Desktop, select **Voice frontend → OpenAI**, then **GPT Realtime 2.1**. Restart a
 terminal Gateway after editing the file; for an installed service, run
-`qwenaudio gateway restart`.
+`sideaudio gateway restart`.
 
 ## Integration boundary
 

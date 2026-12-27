@@ -1,12 +1,12 @@
 # OpenAI Realtime
 
-qwen-audio-agent 可以把 OpenAI Realtime WebSocket API 作为云端语音前台。
+side-audio-bot 可以把 OpenAI Realtime WebSocket API 作为云端语音前台。
 Gateway 仍负责前台工具、记忆、提醒、任务委派和后台 Agent 编排；Provider Adapter
 只把 OpenAI GA Realtime 协议转换成项目内统一的运行时事件。
 
 ## 配置
 
-编辑 `qwenaudio config` 显示的用户配置文件：
+编辑 `sideaudio config` 显示的用户配置文件：
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=openai
@@ -28,7 +28,7 @@ OpenAI 是同一个供应商，可选择不同模型。本模型绑定内部 `op
 `openai` 和对应模型，详见[旧配置排查](../configuration/frontend.zh.md#旧配置排查)。
 
 桌面端选择 **语音前台 → OpenAI**，再选择 **GPT Realtime 2.1**。终端 Gateway 修改文件后需重启；
-若是已安装的后台服务，执行 `qwenaudio gateway restart`。
+若是已安装的后台服务，执行 `sideaudio gateway restart`。
 
 ## 集成边界
 

@@ -11,7 +11,7 @@ if (page.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(p
   || page.username || page.password || page.pathname !== '/' || page.search || page.hash) throw new Error('DH_DESKTOP_URL must be a loopback HTTP origin')
 const orbCommand = process.env.DH_ORB_LAUNCH ? JSON.parse(process.env.DH_ORB_LAUNCH) : null
 if (orbCommand && (!Array.isArray(orbCommand) || !orbCommand.length || orbCommand.some(value => typeof value !== 'string' || !value))) throw new Error('DH_ORB_LAUNCH must be a JSON argv array')
-app.setName('Qwen Audio Agent · Digital human example')
+app.setName('Side Audio Bot · Digital human example')
 const userData = fileURLToPath(new URL('../.desktop/', import.meta.url))
 mkdirSync(userData, { recursive: true })
 app.setPath('userData', userData)

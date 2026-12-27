@@ -7,7 +7,7 @@ const { parseEnv } = require('node:util')
 // Real renderer, preload and settings store; no Gateway or custom command is started.
 module.exports = async function customAcpSettingsSmoke({ BrowserWindow, ipcMain }) {
   const { createSettingsStore } = await import('../src/settings-store.mjs')
-  const directory = mkdtempSync(join(tmpdir(), 'qwen-acp-settings-'))
+  const directory = mkdtempSync(join(tmpdir(), 'sideaudio-acp-settings-'))
   const configPath = join(directory, 'config.env')
   const command = 'custom-agent'
   const args = '["acp","--label","custom agent"]'
@@ -37,7 +37,7 @@ module.exports = async function customAcpSettingsSmoke({ BrowserWindow, ipcMain 
     },
   }
   for (const [name, handler] of Object.entries(handlers)) {
-    ipcMain.handle(`qwen-audio-agent:${name}`, handler)
+    ipcMain.handle(`side-audio-bot:${name}`, handler)
   }
   const window = new BrowserWindow({
     show: false,
@@ -98,7 +98,7 @@ module.exports = async function customAcpSettingsSmoke({ BrowserWindow, ipcMain 
     assert.equal(parseEnv(readFileSync(configPath, 'utf8')).ACP_ARGS, args)
   } finally {
     window.destroy()
-    for (const name of Object.keys(handlers)) ipcMain.removeHandler(`qwen-audio-agent:${name}`)
+    for (const name of Object.keys(handlers)) ipcMain.removeHandler(`side-audio-bot:${name}`)
     rmSync(directory, { recursive: true, force: true })
   }
 }

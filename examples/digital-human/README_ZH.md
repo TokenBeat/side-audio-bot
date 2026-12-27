@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-一个同时连接 **qwen-audio-agent Gateway** 与**数字人服务**的本地客户端，展示如何在不定制主框架的前提下接入可替换的数字人呈现。Gateway 负责实时对话、工具和后台任务；数字人服务消费助手已生成的回复音频，驱动人物与声音，不另建 ASR / LLM / TTS 链路。
+一个同时连接 **side-audio-bot Gateway** 与**数字人服务**的本地客户端，展示如何在不定制主框架的前提下接入可替换的数字人呈现。Gateway 负责实时对话、工具和后台任务；数字人服务消费助手已生成的回复音频，驱动人物与声音，不另建 ASR / LLM / TTS 链路。
 
 同一示例提供自部署 [OpenAvatarChat / FlashHead](https://github.com/juhayna-zh/OpenAvatarChat) 的 DHAV 接入，以及商业 [Vidu](https://platform.vidu.cn/) / ARTC 接入。这是可选示例，不是标准 WebUI 或桌面版内置的数字人功能。
 
@@ -38,13 +38,13 @@ https://github.com/user-attachments/assets/dc9296b5-dfbe-4243-a2c6-3bf49237d71b
 
 浏览器通过本地服务建立两条独立连接，核心编排位于 [useDualConnection.js](client/useDualConnection.js)，代理入口是 [server.mjs](server/server.mjs)。本地服务不是第二个 Gateway，也不保存另一份对话历史。
 
-供应商协议、SDK 和播放实现均留在示例内，不依赖 `qwen-audio-agent-rtc`。Gateway 复用通用的播放能力协商：有真实回执的客户端报告实际播放；缺少回执时，Gateway 只推进生成侧状态，不把生成完成当作用户听完。
+供应商协议、SDK 和播放实现均留在示例内，不依赖 `side-audio-bot-rtc`。Gateway 复用通用的播放能力协商：有真实回执的客户端报告实际播放；缺少回执时，Gateway 只推进生成侧状态，不把生成完成当作用户听完。
 
 ## 快速开始
 
 前提：使用框架支持的 Node.js 版本（推荐 22.22.2 或 24.15.0）、npm 10+、可用的 Realtime 模型配置，以及允许播放音频和访问麦克风的现代浏览器。以下命令从本仓库 v2.1.0 或更新版本源码开始；默认 Mock 不需要 GPU 或数字人服务账号。浏览器自动化使用 Chromium；真实数字人服务另有 GPU、账号及平台要求。
 
-**Gateway 与客户端 SDK 均需使用 qwen-audio-agent v2.1.0 或更新版本。Vidu 依赖 v2.1.0 提供的通用无回执降级，不能只更新示例或 SDK 而继续连接 v2.0.1 或更旧的 Gateway。**
+**Gateway 与客户端 SDK 均需使用 side-audio-bot v2.1.0 或更新版本。Vidu 依赖 v2.1.0 提供的通用无回执降级，不能只更新示例或 SDK 而继续连接 v2.0.1 或更旧的 Gateway。**
 
 ### 1. 启动标准 Gateway
 
@@ -52,7 +52,7 @@ https://github.com/user-attachments/assets/dc9296b5-dfbe-4243-a2c6-3bf49237d71b
 
 ```bash
 npm ci
-node cli/bin/qwenaudio.mjs config
+node cli/bin/sideaudio.mjs config
 npm run build
 npm start -- --backend none
 ```
@@ -139,7 +139,7 @@ npm run test:browser:vidu
 - **新增服务**：在 [server/renderers/](server/renderers/) 实现鉴权、服务会话及音频转交，在 [client/renderers/](client/renderers/) 实现媒体播放与能力声明；分别在[服务端注册表](server/renderers/index.mjs)和[浏览器注册表](client/renderer-adapters.mjs)注册同名适配器。接口见[适配器契约](docs/provider-contract.zh.md)。需要供应商适配代码，不要求改 Gateway 或将原生 RTC 转成 DHAV。
 - **恢复默认**：改回 `DH_RENDERER_ADAPTER=dhav`、`DH_PERSONA=mock-default`，清空 `DH_RENDERER_URL` / `DH_RENDERER_TOKEN`，设置 `VIDU_EXPERIMENTAL=0` 后重启；同时检查是否存在覆盖这些值的 Shell 环境变量。
 
-如单独复制本目录，需额外 `npm install "qwen-audio-agent@^2.1.0"` 获取公开客户端 SDK，再构建页面；Gateway 仍须独立运行，并满足前述版本要求。
+如单独复制本目录，需额外 `npm install "side-audio-bot@^2.1.0"` 获取公开客户端 SDK，再构建页面；Gateway 仍须独立运行，并满足前述版本要求。
 
 ## 作者与致谢
 

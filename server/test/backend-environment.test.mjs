@@ -30,9 +30,9 @@ const env = {
   DEEPSEEK_API_KEY: 'deepseek-secret',
   ANTHROPIC_API_KEY: 'anthropic-secret',
   OPENCLAW_GATEWAY_TOKEN: 'openclaw-secret',
-  QWEN_AUDIO_AGENT_AUTH_SECRET: 'identity-secret',
+  SIDE_AUDIO_BOT_AUTH_SECRET: 'identity-secret',
   QWEN_AUDIO_REALTIME_API_KEY: 'realtime-secret',
-  QWEN_AUDIO_MEMORY_API_KEY: 'memory-secret',
+  SIDE_AUDIO_MEMORY_API_KEY: 'memory-secret',
   SPEECH_TO_SPEECH_AUTH_TOKEN: 'speech-secret',
 }
 
@@ -42,9 +42,9 @@ test('projects only operating-system and selected backend environment', () => {
   assert.equal(deepseek.DEEPSEEK_API_KEY, 'deepseek-secret')
   assert.equal(deepseek.DASHSCOPE_API_KEY, undefined)
   assert.equal(deepseek.OPENCLAW_GATEWAY_TOKEN, undefined)
-  assert.equal(deepseek.QWEN_AUDIO_AGENT_AUTH_SECRET, undefined)
+  assert.equal(deepseek.SIDE_AUDIO_BOT_AUTH_SECRET, undefined)
   assert.equal(deepseek.QWEN_AUDIO_REALTIME_API_KEY, undefined)
-  assert.equal(deepseek.QWEN_AUDIO_MEMORY_API_KEY, undefined)
+  assert.equal(deepseek.SIDE_AUDIO_MEMORY_API_KEY, undefined)
   assert.equal(deepseek.SPEECH_TO_SPEECH_AUTH_TOKEN, undefined)
 })
 
@@ -77,7 +77,7 @@ test('projects MiniMax Code variables without importing unrelated credentials', 
   assert.equal(projected.MINIMAX_API_KEY, 'minimax-secret')
   assert.equal(projected.ANTHROPIC_API_KEY, undefined)
   assert.equal(projected.DEEPSEEK_API_KEY, undefined)
-  assert.equal(projected.QWEN_AUDIO_AGENT_AUTH_SECRET, undefined)
+  assert.equal(projected.SIDE_AUDIO_BOT_AUTH_SECRET, undefined)
 })
 
 test('generic ACP forwards additional names only when explicitly requested', () => {
@@ -85,12 +85,12 @@ test('generic ACP forwards additional names only when explicitly requested', () 
     env: {
       ...env,
       CUSTOM_AGENT_TOKEN: 'custom-secret',
-      QWEN_AUDIO_AGENT_ACP_FORWARD_ENV: 'CUSTOM_AGENT_TOKEN',
+      SIDE_AUDIO_BOT_ACP_FORWARD_ENV: 'CUSTOM_AGENT_TOKEN',
     },
   })
   assert.equal(projected.CUSTOM_AGENT_TOKEN, 'custom-secret')
   assert.equal(projected.DASHSCOPE_API_KEY, undefined)
-  assert.equal(projected.QWEN_AUDIO_AGENT_ACP_FORWARD_ENV, undefined)
+  assert.equal(projected.SIDE_AUDIO_BOT_ACP_FORWARD_ENV, undefined)
 })
 
 test('OpenCode reuses the voice key in its region, preserving other provider configuration', () => {
@@ -98,7 +98,7 @@ test('OpenCode reuses the voice key in its region, preserving other provider con
     ...env,
     AGENT_PROTOCOL: 'opencode',
     [BAILIAN_REUSE_ENV]: 'opencode',
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
     QWEN_AUDIO_REALTIME_URL: 'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime',
     OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { openai: { name: 'Existing provider' } } }),
   }
@@ -127,7 +127,7 @@ test('OpenCode reuses the voice key in its region, preserving other provider con
   for (const overrides of [
     { [BAILIAN_REUSE_ENV]: '' },
     { AGENT_PROTOCOL: 'llm' },
-    { QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP: 'external' },
+    { SIDE_AUDIO_BOT_BACKEND_OWNERSHIP: 'external' },
     { QWEN_AUDIO_REALTIME_URL: 'wss://dashscope.example/api-ws/v1/realtime' },
   ]) {
     const native = backendEnvironment('opencode', { env: { ...source, ...overrides } })
@@ -140,7 +140,7 @@ test('supported harnesses receive only their own runtime credential and endpoint
   const chatUrl = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
   const anthropicUrl = 'https://dashscope.aliyuncs.com/apps/anthropic'
   const expectations = {
-    openclaw: { DASHSCOPE_API_KEY: 'realtime-secret', QWEN_AUDIO_AGENT_OPENCLAW_BAILIAN_BASE_URL: anthropicUrl },
+    openclaw: { DASHSCOPE_API_KEY: 'realtime-secret', SIDE_AUDIO_BOT_OPENCLAW_BAILIAN_BASE_URL: anthropicUrl },
     qwen: { OPENAI_API_KEY: 'realtime-secret', OPENAI_BASE_URL: chatUrl },
     codex: { DASHSCOPE_API_KEY: 'realtime-secret' },
     claude: { ANTHROPIC_AUTH_TOKEN: 'realtime-secret', ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: anthropicUrl },
@@ -152,7 +152,7 @@ test('supported harnesses receive only their own runtime credential and endpoint
   }
   for (const [id, expected] of Object.entries(expectations)) {
     const projected = backendEnvironment(id, {
-      env: { ...env, AGENT_PROTOCOL: id, [BAILIAN_REUSE_ENV]: id, QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus' },
+      env: { ...env, AGENT_PROTOCOL: id, [BAILIAN_REUSE_ENV]: id, SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus' },
     })
     for (const [name, value] of Object.entries(expected)) assert.equal(projected[name], value, `${id} ${name}`)
     assert.equal(projected.QWEN_AUDIO_REALTIME_API_KEY, undefined)
@@ -168,12 +168,12 @@ test('OpenCode sends each voice key to its own service and uses the matching mod
     const source = {
       AGENT_PROTOCOL: 'opencode',
       [VOICE_REUSE_ENV]: `opencode:${provider}`,
-      QWEN_AUDIO_AGENT_BACKEND_MODEL: model,
+      SIDE_AUDIO_BOT_BACKEND_MODEL: model,
       QWEN_AUDIO_REALTIME_PROVIDER: provider,
       QWEN_AUDIO_REALTIME_API_KEY: `${provider}-fixture-key`,
     }
     const projected = backendEnvironment('opencode', { env: source })
-    const modelProvider = `qwaudio-${provider}`
+    const modelProvider = `sideaudio-${provider}`
     assert.equal(projected[VOICE_REUSE_KEY_ENV], source.QWEN_AUDIO_REALTIME_API_KEY)
     assert.equal(projected.DASHSCOPE_API_KEY, undefined)
     assert.equal(projected.QWEN_AUDIO_REALTIME_API_KEY, undefined)
@@ -187,7 +187,7 @@ test('OpenCode sends each voice key to its own service and uses the matching mod
     for (const overrides of [
       { [VOICE_REUSE_ENV]: 'opencode:dashscope' },
       { QWEN_AUDIO_REALTIME_URL: 'wss://voice-proxy.example/v1/realtime' },
-      { QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP: 'external' },
+      { SIDE_AUDIO_BOT_BACKEND_OWNERSHIP: 'external' },
       { [VOICE_REUSE_ENV]: '', [BAILIAN_REUSE_ENV]: 'opencode' },
     ]) {
       const native = backendEnvironment('opencode', { env: { ...source, ...overrides } })
@@ -206,7 +206,7 @@ test('reuse requires a compatible API and leaves independently configured keys a
     const source = {
       AGENT_PROTOCOL: id,
       [VOICE_REUSE_ENV]: `${id}:${provider}`,
-      QWEN_AUDIO_AGENT_BACKEND_MODEL: 'fixture-model',
+      SIDE_AUDIO_BOT_BACKEND_MODEL: 'fixture-model',
       QWEN_AUDIO_REALTIME_PROVIDER: provider,
       QWEN_AUDIO_REALTIME_API_KEY: 'fixture-key',
       ANTHROPIC_API_KEY: 'native-key',
@@ -223,7 +223,7 @@ test('CodeBuddy reuses DashScope independently of its native API key', () => {
     ...env,
     AGENT_PROTOCOL: 'codebuddy',
     [BAILIAN_REUSE_ENV]: 'codebuddy',
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
     CODEBUDDY_API_KEY: 'native-codebuddy-key',
     CODEBUDDY_MODEL_URL: 'https://codebuddy.example',
   }
@@ -250,8 +250,8 @@ test('Muse binds its managed bearer command to the DashScope endpoint', t => {
     ...env,
     AGENT_PROTOCOL: 'muse',
     [BAILIAN_REUSE_ENV]: 'muse',
-    QWAUDIO_STATE_DIR: stateDirectory,
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDEAUDIO_STATE_DIR: stateDirectory,
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
     META_API_KEY: 'test-native-key',
   }
   const profile = createMuseBailianProfile(source, 'darwin')
@@ -260,7 +260,7 @@ test('Muse binds its managed bearer command to the DashScope endpoint', t => {
   const settings = JSON.parse(contents)
   assert.equal(settings.model, 'qwen3.7-plus')
   assert.equal(settings.endpoint_transport.base_url, 'https://dashscope.aliyuncs.com/compatible-mode/v1')
-  assert.match(settings.endpoint_transport.bearer_command.at(-1), /MUSE_QWAUDIO_DASHSCOPE_API_KEY/)
+  assert.match(settings.endpoint_transport.bearer_command.at(-1), /MUSE_SIDEAUDIO_DASHSCOPE_API_KEY/)
   assert.ok(!contents.includes('realtime-secret'))
   const projected = backendEnvironment('muse', { env: source })
   assert.equal(projected[MUSE_BAILIAN_KEY_ENV], 'realtime-secret')
@@ -272,14 +272,14 @@ test('local managed profiles write only endpoint, model and credential reference
   const state = mkdtempSync(join(tmpdir(), 'qwa-bailian-test-'))
   const audioKey = 'voice-key-for-local-test'
   const settings = {
-    QWAUDIO_STATE_DIR: state,
+    SIDEAUDIO_STATE_DIR: state,
     AGENT_PROTOCOL: '',
     [BAILIAN_REUSE_ENV]: '',
     QWEN_AUDIO_REALTIME_PROVIDER: 'dashscope',
     QWEN_AUDIO_REALTIME_URL: 'wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime',
     QWEN_AUDIO_REALTIME_API_KEY: audioKey,
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
-    QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP: 'owned',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDE_AUDIO_BOT_BACKEND_OWNERSHIP: 'owned',
     CODEBUDDY_API_KEY: 'test-native-codebuddy-key',
     CODEBUDDY_INTERNET_ENVIRONMENT: 'public',
     CODEBUDDY_DISABLE_CUSTOM_MODELS_FILE: '0',
@@ -323,8 +323,8 @@ test('generic ACP sends a model credential only after matching an advertised pro
     QWEN_AUDIO_REALTIME_PROVIDER: 'dashscope',
     QWEN_AUDIO_REALTIME_URL: 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime',
     QWEN_AUDIO_REALTIME_API_KEY: 'test-voice-key',
-    QWEN_AUDIO_AGENT_BACKEND_MODEL: 'qwen3.7-plus',
-    QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP: 'owned',
+    SIDE_AUDIO_BOT_BACKEND_MODEL: 'qwen3.7-plus',
+    SIDE_AUDIO_BOT_BACKEND_OWNERSHIP: 'owned',
   }
   const previous = Object.fromEntries(Object.keys(settings).map(name => [name, process.env[name]]))
   t.after(() => {

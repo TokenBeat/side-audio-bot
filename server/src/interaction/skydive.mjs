@@ -26,17 +26,17 @@ function isProgressQuery(text) {
 export function createSkydiveInteractionFactory({
   env = process.env,
   port,
-  enabled = env.QWEN_AUDIO_COMPUTER_USE === '1',
+  enabled = env.SIDE_AUDIO_COMPUTER_USE === '1',
   createModel = () => createComputerModel({
     ...computerModelConnection(env),
     fastModel: configuredComputerModel(env)?.trim() || undefined,
-    slowModel: env.QWEN_AUDIO_COMPUTER_SLOW_MODEL?.trim() || undefined,
+    slowModel: env.SIDE_AUDIO_COMPUTER_SLOW_MODEL?.trim() || undefined,
   }),
 } = {}) {
   if (!port) return null
   const conversations = new DesktopConversationStore({
-    fastFrames: env.QWEN_AUDIO_COMPUTER_FAST_FRAMES,
-    slowFrames: env.QWEN_AUDIO_COMPUTER_SLOW_FRAMES,
+    fastFrames: env.SIDE_AUDIO_COMPUTER_FAST_FRAMES,
+    slowFrames: env.SIDE_AUDIO_COMPUTER_SLOW_FRAMES,
   })
   // Keep the most recent selection across transport reconnects. The desktop
   // sends a generation even when it was toggled while nobody was connected.

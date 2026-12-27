@@ -145,7 +145,7 @@ for (const spec of PROVIDERS) {
 
 for (const model of [DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL, 'qwen-audio-3.1-realtime-plus']) {
   test(`${model} keeps smart_turn_v2 through CLI, desktop and Gateway into the mock session`, async t => {
-    const directory = mkdtempSync(join(tmpdir(), 'qwaudio-supported-model-session-'))
+    const directory = mkdtempSync(join(tmpdir(), 'sideaudio-supported-model-session-'))
     t.after(() => rmSync(directory, { recursive: true, force: true }))
     const service = await mockService(t, dashscopeProvider)
     const configPath = join(directory, 'config.env')
@@ -165,7 +165,7 @@ for (const model of [DASHSCOPE_AUDIO_31_FLASH_REALTIME_MODEL, 'qwen-audio-3.1-re
     store.save({ realtimeModel: model, realtimeVoice: '' })
     const desktop = realtimeSettingsConfiguration(store.load(), store.modelCatalogs())
     const runtime = resolveRealtimeFrontendConfiguration({
-      ...parseEnv(readFileSync(configPath, 'utf8')), QWAUDIO_CONFIG_DIR: directory,
+      ...parseEnv(readFileSync(configPath, 'utf8')), SIDEAUDIO_CONFIG_DIR: directory,
     })
     assert.deepEqual(desktop.active, runtime.active)
     assert.equal(runtime.active.modelProfile, selected.profile)

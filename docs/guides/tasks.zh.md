@@ -26,7 +26,7 @@ Session。相关后续要求继续指向原项目 Session，不另建重复工�
 继续接收其他请求。项目 Session 独立执行，经验证的结果重新进入同一个协调队列，整理最终回复。
 Session 不隔离文件、工作目录或外部资源。
 
-`QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT_PER_OWNER=1` 和 `QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT=1`
+`SIDE_AUDIO_BOT_TASK_MAX_CONCURRENT_PER_OWNER=1` 和 `SIDE_AUDIO_BOT_TASK_MAX_CONCURRENT=1`
 仍是默认任务准入上限，不是项目 Session 的数量上限。直接执行中的任务占用准入名额，包括等待输入或授权；
 ACP 委派在协调轮次结束后释放名额，因此默认配置不等于所有独立工作只能串行。
 提高这些上限也不会创建更多协调 Session。

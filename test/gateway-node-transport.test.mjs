@@ -92,7 +92,7 @@ async function gateway(t, certificate = firstIdentity) {
 }
 
 function profiles(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-pinned-client-'))
+  const directory = mkdtempSync(join(tmpdir(), 'sideaudio-pinned-client-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const options = {
     filePath: join(directory, 'connections.json'),

@@ -25,7 +25,7 @@ const args = new Map(process.argv.slice(2).map(arg => {
 const selected = args.has('cases')
   ? cases.filter(item => args.get('cases').split(',').includes(item.id)) : cases
 const repeats = Number(args.get('repeats') || 1)
-const outDir = resolve(args.get('out') || '/private/tmp/qwaudio-permission-guidance-ab-20261214')
+const outDir = resolve(args.get('out') || '/private/tmp/sideaudio-permission-guidance-ab-20261214')
 if (!selected.length || !Number.isInteger(repeats) || repeats < 1 || repeats > 10) {
   throw new Error('Invalid --cases or --repeats')
 }

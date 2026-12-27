@@ -16,15 +16,15 @@ import { realtimeSettingsChanged, realtimeSettingsConfiguration } from '../deskt
 import { resolveConfigModel, showConfig, updateRealtimeModelConfig } from '../cli/src/config-command.mjs'
 
 function fixture(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-supported-models-'))
+  const directory = mkdtempSync(join(tmpdir(), 'sideaudio-supported-models-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
-  return { directory, env: { QWAUDIO_CONFIG_DIR: directory } }
+  return { directory, env: { SIDEAUDIO_CONFIG_DIR: directory } }
 }
 
 test('reading fixed model defaults never creates a catalog or configuration directory', t => {
   const { directory } = fixture(t)
   const absent = join(directory, 'absent')
-  const configuration = resolveRealtimeFrontendConfiguration({ QWAUDIO_CONFIG_DIR: absent })
+  const configuration = resolveRealtimeFrontendConfiguration({ SIDEAUDIO_CONFIG_DIR: absent })
   assert.equal(configuration.modelCatalogs, BUILTIN_REALTIME_MODEL_CATALOGS)
   assert.equal(configuration.active.model, 'qwen-audio-3.1-realtime-plus')
   assert.equal(existsSync(absent), false)
@@ -192,7 +192,7 @@ test('legacy JSON and its path override cannot add models, change Plus defaults 
     'invalid JSON',
   ]) {
     writeFileSync(legacyPath, content)
-    const legacyEnv = { ...env, QWEN_AUDIO_FRONTEND_MODELS_CONFIG: legacyPath, QWEN_AUDIO_REALTIME_API_KEY: 'test-only-key' }
+    const legacyEnv = { ...env, SIDE_AUDIO_FRONTEND_MODELS_CONFIG: legacyPath, QWEN_AUDIO_REALTIME_API_KEY: 'test-only-key' }
     assert.equal(resolveRealtimeFrontendConfiguration(legacyEnv).modelCatalogs, BUILTIN_REALTIME_MODEL_CATALOGS)
     assert.equal(gatewaySetupStatus(legacyEnv).ready, true)
     assert.doesNotMatch(showConfig({ configPath, env: legacyEnv }), /custom-audio|untrusted-voice/)
@@ -204,7 +204,7 @@ test('legacy JSON and its path override cannot add models, change Plus defaults 
   }
   assert.doesNotThrow(() => store.save({ gatewayUrl: 'https://remote.example', language: 'en' }))
   assert.doesNotThrow(() => resolveRealtimeFrontendConfiguration({
-    ...env, QWEN_AUDIO_FRONTEND_MODELS_CONFIG: join(directory, 'missing.json'),
+    ...env, SIDE_AUDIO_FRONTEND_MODELS_CONFIG: join(directory, 'missing.json'),
   }))
   assert.equal(JSON.stringify(BUILTIN_REALTIME_MODEL_CATALOGS), initialSnapshot)
   const unknown = resolveRealtimeFrontendConfiguration({ ...env, QWEN_AUDIO_REALTIME_MODEL: 'custom-audio' })

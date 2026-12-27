@@ -3,8 +3,8 @@ import { isIP } from 'node:net'
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const TRUSTED_NATIVE_CLIENT_ORIGINS = new Set([
-  'https://qwaudio.local',
-  'capacitor://qwaudio.local',
+  'https://sideaudio.local',
+  'capacitor://sideaudio.local',
 ])
 
 function normalizedOrigin(value) {

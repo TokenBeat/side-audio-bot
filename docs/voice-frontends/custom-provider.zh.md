@@ -5,10 +5,10 @@
 为已有供应商新增模型支持时，在 `shared/realtime-models/` 下对应的供应商数据文件中维护并补充测试。模型定义与适配参数属于框架代码，不是用户配置；用户只需[选择受支持模型](../configuration/frontend.zh.md#选择受支持模型)。
 
 ```js
-import { createGatewayApplication } from 'qwen-audio-agent/gateway-application'
+import { createGatewayApplication } from 'side-audio-bot/gateway-application'
 import {
   createRealtimeProviderRegistry,
-} from 'qwen-audio-agent/realtime-provider'
+} from 'side-audio-bot/realtime-provider'
 import { privateRealtimeProvider } from './private-realtime-provider.mjs'
 
 const realtimeProviderRegistry = createRealtimeProviderRegistry({

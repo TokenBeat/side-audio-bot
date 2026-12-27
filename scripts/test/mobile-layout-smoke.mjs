@@ -22,7 +22,7 @@ const microphone = `<svg viewBox="0 0 24 24" aria-hidden="true">
 </svg>`
 const appMarkup = (mobile = true) => `<main class="app">
     <header>
-      <div class="brand"><span>V</span><div>qwen-audio-agent<small>REALTIME VOICE · LIVE</small></div></div>
+      <div class="brand"><span>V</span><div>side-audio-bot<small>REALTIME VOICE · LIVE</small></div></div>
       <a class="backend">Backend</a>
       <div class="model-status"><b>Realtime model</b><small>audio</small></div>
       <div class="status"><i class="listening"></i><span>正在听你说</span></div>
@@ -38,7 +38,7 @@ const appMarkup = (mobile = true) => `<main class="app">
       </div>
       <div class="messages"><section class="conversation-turn">
         <article class="user"><label>你</label><p>你好</p></article>
-        <article class="assistant"><label>qwen-audio</label><p>你好，有什么可以帮你？</p></article>
+        <article class="assistant"><label>side-audio</label><p>你好，有什么可以帮你？</p></article>
       </section></div>
       <form class="multimodal-composer"><div class="composer-row">
         <button class="composer-attach" type="button" aria-label="添加图片或文件">＋</button>
@@ -113,7 +113,7 @@ async function pauseAnimations(page) {
 
 // CI installs Playwright's bundled Chromium. Local runs can opt into an
 // installed browser without making branded Chrome a test prerequisite.
-const channel = process.env.QWEN_BROWSER_CHANNEL?.trim()
+const channel = process.env.SIDE_AUDIO_BROWSER_CHANNEL?.trim()
 const browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) })
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce' })

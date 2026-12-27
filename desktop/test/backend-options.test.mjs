@@ -352,7 +352,7 @@ test('classifies issue texts into short reasons', () => {
     ['OpenCode 1.17.9 低于最低版本 1.18.0', '版本不兼容'],
     ['Kimi Code 版本不兼容；自动部署需要 DASHSCOPE_API_KEY', '版本不兼容'],
     ['无法确认 Kimi Code 版本', '版本不兼容'],
-    ['缺少 DASHSCOPE_API_KEY 和 QWEN_AUDIO_AGENT_BACKEND_MODEL', '缺少百炼配置'],
+    ['缺少 DASHSCOPE_API_KEY 和 SIDE_AUDIO_BOT_BACKEND_MODEL', '缺少百炼配置'],
     ['缺少 claude-code-acp，并且 npx 不可用', '需要 ACP 适配器'],
     ['ACP_COMMAND 指定的命令不可用：missing-agent', '需要配置'],
     ['', '当前不可用'],
@@ -411,7 +411,7 @@ test('only the Qwen Audio Realtime adapter and model can select Skydive', async 
     ['dashscope', 'qwen-audio-3.1-live', false],
     ['dashscope', 'qwen3.8-omni-flash-realtime', false],
     ['openai', 'gpt-live-1', false],
-    ['dashscope', 'qwen-audio-unknown-realtime-fake', false],
+    ['dashscope', 'side-audio-unknown-realtime-fake', false],
     ['dashscope', undefined, false],
   ]) {
     assert.equal(supportsSkydiveFrontend(realtimeProvider, realtimeModel), enabled)
@@ -434,8 +434,8 @@ test('Skydive validates the visual endpoint and credential together only at acti
   assert.deepEqual(computerModelConnection(env), { base: 'https://example.test/v1', key: 'base-only' })
   assert.throws(() => validateSkydiveSettings({ ...voice, realtimeModel: 'qwen-audio-3.1-live' }, env), /Qwen Audio Realtime/)
   assert.throws(() => validateSkydiveSettings(voice, {}), /API Key/)
-  assert.throws(() => validateSkydiveSettings(voice, { ...env, QWEN_AUDIO_COMPUTER_BASE_URL: 'https://other.test' }), /API Key/)
-  assert.throws(() => validateSkydiveSettings(voice, { ...env, QWEN_AUDIO_COMPUTER_API_KEY: 'different' }), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, SIDE_AUDIO_COMPUTER_BASE_URL: 'https://other.test' }), /API Key/)
+  assert.throws(() => validateSkydiveSettings(voice, { ...env, SIDE_AUDIO_COMPUTER_API_KEY: 'different' }), /API Key/)
   assert.throws(() => validateSkydiveSettings(voice, { ...env, DASHSCOPE_BASE_URL: 'http://insecure.test' }), /HTTPS/)
 })
 

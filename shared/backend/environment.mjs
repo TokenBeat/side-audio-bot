@@ -53,17 +53,17 @@ const SYSTEM_NAMES = new Set([
 ])
 
 const INTERNAL_NAMES = new Set([
-  'QWEN_AUDIO_AGENT_BACKEND_AGENT',
-  'QWEN_AUDIO_AGENT_BACKEND_MODEL',
-  'QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP',
-  'QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE',
-  'QWEN_AUDIO_AGENT_DESKTOP',
-  'QWEN_AUDIO_AGENT_DESKTOP_INSTALLED_ONLY',
-  'QWEN_AUDIO_AGENT_ENV_LOADED',
-  'QWEN_AUDIO_AGENT_NODE',
-  'QWEN_AUDIO_AGENT_ROOT',
-  'QWEN_AUDIO_AGENT_RUNTIME_ROOT',
-  'QWEN_AUDIO_AGENT_SOURCE_ROOT',
+  'SIDE_AUDIO_BOT_BACKEND_AGENT',
+  'SIDE_AUDIO_BOT_BACKEND_MODEL',
+  'SIDE_AUDIO_BOT_BACKEND_OWNERSHIP',
+  'SIDE_AUDIO_BOT_BACKEND_PERMISSION_MODE',
+  'SIDE_AUDIO_BOT_DESKTOP',
+  'SIDE_AUDIO_BOT_DESKTOP_INSTALLED_ONLY',
+  'SIDE_AUDIO_BOT_ENV_LOADED',
+  'SIDE_AUDIO_BOT_NODE',
+  'SIDE_AUDIO_BOT_ROOT',
+  'SIDE_AUDIO_BOT_RUNTIME_ROOT',
+  'SIDE_AUDIO_BOT_SOURCE_ROOT',
 ])
 
 const SYSTEM_PREFIXES = ['LC_', 'npm_config_', 'NPM_CONFIG_']
@@ -142,10 +142,10 @@ export function backendEnvironment(protocol, {
     } else if (protocol === 'openclaw') {
       projected[reuse.keyEnvironment] = reuse.apiKey
       if (reuse.voiceProvider === 'dashscope') {
-        projected.QWEN_AUDIO_AGENT_OPENCLAW_BAILIAN_BASE_URL = reuse.anthropicUrl
+        projected.SIDE_AUDIO_BOT_OPENCLAW_BAILIAN_BASE_URL = reuse.anthropicUrl
       } else {
-        projected.QWEN_AUDIO_AGENT_OPENCLAW_REUSE_PROVIDER = reuse.managedProvider
-        projected.QWEN_AUDIO_AGENT_OPENCLAW_REUSE_BASE_URL = reuse.openAiUrl
+        projected.SIDE_AUDIO_BOT_OPENCLAW_REUSE_PROVIDER = reuse.managedProvider
+        projected.SIDE_AUDIO_BOT_OPENCLAW_REUSE_BASE_URL = reuse.openAiUrl
       }
     } else if (protocol === 'codex' || protocol === 'pi' || protocol === 'deepseek') {
       projected[reuse.keyEnvironment] = reuse.apiKey
@@ -184,8 +184,8 @@ export function backendEnvironment(protocol, {
   }
   return {
     ...projected,
-    QWEN_AUDIO_AGENT_ENV_LOADED: '1',
-    QWEN_AUDIO_AGENT_NODE: process.execPath,
+    SIDE_AUDIO_BOT_ENV_LOADED: '1',
+    SIDE_AUDIO_BOT_NODE: process.execPath,
     ...additions,
   }
 }

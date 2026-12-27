@@ -1,11 +1,11 @@
 import { DEFAULT_DASHSCOPE_REALTIME_URL } from '../realtime-provider-definitions.mjs'
 
-export const BAILIAN_REUSE_ENV = 'QWEN_AUDIO_AGENT_BAILIAN_REUSE_BACKEND'
+export const BAILIAN_REUSE_ENV = 'SIDE_AUDIO_BOT_BAILIAN_REUSE_BACKEND'
 export const BAILIAN_BACKEND_MODELS = Object.freeze(['qwen3.7-plus', 'qwen3.7-max', 'qwen3.8-flash'])
-export const BAILIAN_MANAGED_PROVIDER = 'qwaudio-bailian'
-export const MINIMAX_BAILIAN_KEY_ENV = 'MINIMAX_QWAUDIO_DASHSCOPE_API_KEY'
-export const CODEBUDDY_BAILIAN_KEY_ENV = 'CODEBUDDY_QWAUDIO_DASHSCOPE_API_KEY'
-export const MUSE_BAILIAN_KEY_ENV = 'MUSE_QWAUDIO_DASHSCOPE_API_KEY'
+export const BAILIAN_MANAGED_PROVIDER = 'sideaudio-bailian'
+export const MINIMAX_BAILIAN_KEY_ENV = 'MINIMAX_SIDEAUDIO_DASHSCOPE_API_KEY'
+export const CODEBUDDY_BAILIAN_KEY_ENV = 'CODEBUDDY_SIDEAUDIO_DASHSCOPE_API_KEY'
+export const MUSE_BAILIAN_KEY_ENV = 'MUSE_SIDEAUDIO_DASHSCOPE_API_KEY'
 
 const supported = new Set(['opencode', 'openclaw', 'qwen', 'codex', 'claude', 'kimi', 'minimax', 'hermes', 'deepseek', 'pi', 'codebuddy', 'muse', 'acp', 'llm'])
 const providers = new Map([

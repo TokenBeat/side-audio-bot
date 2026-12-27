@@ -12,7 +12,7 @@ const DEFAULT_IMAGE = 'https://scene.vidu.zone/media-asset/083014-Qww8rvO5sOtAKZ
 // exists here. Gateway conversation and the replaceable avatar renderer have
 // separate connections; this example owns their presentation and transcript.
 
-const SESSION_KEY = 'qwen-audio-agent.digital-human.session'
+const SESSION_KEY = 'side-audio-bot.digital-human.session'
 // Reject invalid hand-written session IDs before opening the ordinary Gateway.
 const SESSION_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/
 
@@ -127,7 +127,7 @@ export default function App() {
 
   const renderMessage = message => (
     <article key={message.id} className={message.role}>
-      <label>{message.role === 'user' ? '你' : 'qwen-audio'}</label>
+      <label>{message.role === 'user' ? '你' : 'side-audio'}</label>
       <div className="message-body">{message.content}</div>
       {message.interrupted && <small className="interrupted">已打断</small>}
     </article>
@@ -150,7 +150,7 @@ export default function App() {
       <header>
         <div className="brand">
           <span>V</span>
-          <div>qwen-audio-agent<small>DIGITAL HUMAN · REALTIME</small></div>
+          <div>side-audio-bot<small>DIGITAL HUMAN · REALTIME</small></div>
         </div>
         <div className="status">
           <i className={dot} />

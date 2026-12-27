@@ -2,7 +2,7 @@ import { resolveRealtimeModelProfile } from './realtime-model-catalog.mjs'
 
 export const DEFAULT_COMPUTER_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
 export const DEFAULT_COMPUTER_MODEL = 'deepseek-v4.1-flash-1214'
-export const LEGACY_COMPUTER_MODEL_KEY = 'QWEN_AUDIO_COMPUTER_FAST_MODEL'
+export const LEGACY_COMPUTER_MODEL_KEY = 'SIDE_AUDIO_COMPUTER_FAST_MODEL'
 
 // The picker, desktop host and Gateway must agree on this capability. A
 // DashScope account can also run Omni or Live, with different event contracts.
@@ -13,15 +13,15 @@ export function supportsSkydiveFrontend(adapterKey, model) {
 }
 
 const advancedKeys = {
-  computerSlowModel: 'QWEN_AUDIO_COMPUTER_SLOW_MODEL',
-  computerFastFrames: 'QWEN_AUDIO_COMPUTER_FAST_FRAMES',
-  computerSlowFrames: 'QWEN_AUDIO_COMPUTER_SLOW_FRAMES',
+  computerSlowModel: 'SIDE_AUDIO_COMPUTER_SLOW_MODEL',
+  computerFastFrames: 'SIDE_AUDIO_COMPUTER_FAST_FRAMES',
+  computerSlowFrames: 'SIDE_AUDIO_COMPUTER_SLOW_FRAMES',
 }
 
 export const computerKeys = {
-  computerModel: 'QWEN_AUDIO_COMPUTER_MODEL',
-  computerBaseUrl: 'QWEN_AUDIO_COMPUTER_BASE_URL',
-  computerApiKey: 'QWEN_AUDIO_COMPUTER_API_KEY',
+  computerModel: 'SIDE_AUDIO_COMPUTER_MODEL',
+  computerBaseUrl: 'SIDE_AUDIO_COMPUTER_BASE_URL',
+  computerApiKey: 'SIDE_AUDIO_COMPUTER_API_KEY',
   ...advancedKeys,
 }
 
@@ -83,9 +83,9 @@ function dashScopeBaseUrl(env) {
 }
 
 export function computerModelConnection(env) {
-  const custom = Boolean(env.QWEN_AUDIO_COMPUTER_BASE_URL || env.QWEN_AUDIO_COMPUTER_API_KEY)
-  const base = custom ? env.QWEN_AUDIO_COMPUTER_BASE_URL : dashScopeBaseUrl(env)
-  const key = custom ? env.QWEN_AUDIO_COMPUTER_API_KEY : env.DASHSCOPE_API_KEY
+  const custom = Boolean(env.SIDE_AUDIO_COMPUTER_BASE_URL || env.SIDE_AUDIO_COMPUTER_API_KEY)
+  const base = custom ? env.SIDE_AUDIO_COMPUTER_BASE_URL : dashScopeBaseUrl(env)
+  const key = custom ? env.SIDE_AUDIO_COMPUTER_API_KEY : env.DASHSCOPE_API_KEY
   if (!base?.trim() || !key?.trim()) throw Error('请同时设置服务地址和 API Key。')
   return { base: computerField('computerBaseUrl', base), key: computerField('computerApiKey', key) }
 }

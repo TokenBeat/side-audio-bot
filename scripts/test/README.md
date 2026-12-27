@@ -3,7 +3,7 @@
 Install dependencies with `npm ci`, install Chromium with
 `npx playwright install chromium`, then run `npm run test:web-browser`.
 The script builds the WebUI and starts Vite preview on loopback port 4174. Set
-`QWEN_BROWSER_SMOKE_PORT` if that port is occupied.
+`SIDE_AUDIO_BROWSER_SMOKE_PORT` if that port is occupied.
 
 Chromium loads the production React bundle. Gateway is a test double; lifecycle
 scenarios also use controlled microphone and AudioContext doubles, with native
@@ -42,6 +42,6 @@ Successful runs produce no new saved diagnostics; prior failure directories
 remain available locally and are ignored by Git.
 
 To verify the diagnostic failure path, run with
-`QWEN_BROWSER_SMOKE_INJECT_ERROR=1`. This deliberately injects a page exception;
+`SIDE_AUDIO_BROWSER_SMOKE_INJECT_ERROR=1`. This deliberately injects a page exception;
 the command must exit nonzero and save the diagnostic artifacts. Unset the
 variable for normal validation.

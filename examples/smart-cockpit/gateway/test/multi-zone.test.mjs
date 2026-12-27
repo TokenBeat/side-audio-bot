@@ -3,7 +3,7 @@ import test from 'node:test'
 import { MultiZoneCoordinator } from '../multi-zone/coordinator.mjs'
 import { CockpitSmartTurn } from '../multi-zone/smart-turn.mjs'
 import { createMultiZoneEvents, MULTI_ZONE_EVENT } from '../multi-zone/events.mjs'
-import { GatewayEventRouter, ClientEventDefinitionRegistry } from 'qwen-audio-agent/client-events'
+import { GatewayEventRouter, ClientEventDefinitionRegistry } from 'side-audio-bot/client-events'
 import { createCockpitFrontendMcpConfiguration } from '../profile-bundle.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))

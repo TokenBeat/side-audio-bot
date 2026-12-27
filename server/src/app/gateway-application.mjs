@@ -182,7 +182,7 @@ const unsubscribeSessionTaskJournal = taskManager.subscribe(event => {
     ownerId: event.ownerId || task.ownerId,
     sessionId: task.sessionId || 'main',
     event: {
-      type: 'qwaudio/task/event',
+      type: 'sideaudio/task/event',
       eventId: event.eventId || randomUUID(),
       turnId: task.turnId || null,
       taskId: task.id,
@@ -197,11 +197,11 @@ const unsubscribeSessionTaskJournal = taskManager.subscribe(event => {
     },
   })
 }, { scope: 'all' })
-const unsubscribeDesktopComputerUse = parentPort && process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
+const unsubscribeDesktopComputerUse = parentPort && process.env.SIDE_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
   ? taskManager.subscribe(event => {
     if (![TaskDomainEvent.COMPLETED, TaskDomainEvent.FAILED, TaskDomainEvent.CANCELLED].includes(event.type)) return
     if (taskManager.list({ active: true, scope: 'all' }).length === 0) {
-      parentPort.postMessage({ type: 'qwen-audio-agent:computer-use-idle' })
+      parentPort.postMessage({ type: 'side-audio-bot:computer-use-idle' })
     }
   }, { scope: 'all' })
   : null
@@ -437,7 +437,7 @@ const frontendRuntime = createFrontendRuntime({
   taskOperations,
   backendRuntime: workBackend,
   backendAvailability,
-  backendComputerUse: Boolean(process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET)
+  backendComputerUse: Boolean(process.env.SIDE_AUDIO_DESKTOP_COMPUTER_USE_SOCKET)
     && agent.describe()?.capabilities?.computerUse === true,
   respondAuthorization,
   respondInput: (taskId, id, response, options) => (
@@ -475,9 +475,9 @@ const start = ({ host = config.host, port = config.port } = {}) => {
     const boundPort = address && typeof address === 'object' ? address.port : port
     const origin = `http://${host}:${boundPort}`
     const readyReport = {
-      type: 'qwen-audio-agent:gateway-ready',
+      type: 'side-audio-bot:gateway-ready',
       origin,
-      instanceId: process.env.QWEN_AUDIO_GATEWAY_INSTANCE_ID || null,
+      instanceId: process.env.SIDE_AUDIO_GATEWAY_INSTANCE_ID || null,
     }
     if (parentPort) {
       // Electron utilityProcess.
@@ -490,7 +490,7 @@ const start = ({ host = config.host, port = config.port } = {}) => {
       origin,
       backend: agent.describe?.()?.protocol || config.agentProtocol || 'none',
       realtimeProvider,
-    }, `qwen-audio-agent running at ${origin}`)
+    }, `side-audio-bot running at ${origin}`)
     void publicEndpointRuntime?.start?.(localGatewayOrigin(address))
   })
   return server

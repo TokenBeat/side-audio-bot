@@ -7,7 +7,7 @@ Skydive 是现有桌面端的一种后台选项。当前支持 macOS 桌面端�
 1. 在「设置 → 语音前台」选择 Qwen Audio Realtime，例如 `qwen-audio-3.1-realtime-plus`。使用本机内置 Gateway。外部或远程 Gateway 没有桌面控制通道。
 2. 在「设置 → 后台 Agent」点击当前后台名称，选择「Skydive」。也可以搜索“桌面控制”。前台不兼容时，列表会显示原因。
 3. 确认「视觉模型」和「服务地址」，填写 API Key 后保存。视觉模型默认为 `deepseek-v4.1-flash-1214`，服务地址默认为百炼 `https://dashscope.aliyuncs.com/compatible-mode/v1`，已有自定义地址会保留。截图和近期转写会发送到该地址，操作前请移开敏感内容。
-4. 在 macOS「系统设置 → 隐私与安全性」为 **Qwen Audio Agent** 开启屏幕录制及辅助功能权限。语音输入还需要麦克风权限。打包版由主应用直接采屏和发送键鼠事件。源码开发版通过 Electron 启动，辅助功能列表中显示 **Electron**。
+4. 在 macOS「系统设置 → 隐私与安全性」为 **Side Audio Bot** 开启屏幕录制及辅助功能权限。语音输入还需要麦克风权限。打包版由主应用直接采屏和发送键鼠事件。源码开发版通过 Electron 启动，辅助功能列表中显示 **Electron**。
 
 设置页选择和悬浮球的显示器按钮控制同一个后台。快捷按钮可以在 Skydive 和上次使用的普通后台之间切换。切换时，本轮的工具调用仍按用户开始输入时的模式处理。退出 Skydive 时会终止桌面执行并释放输入，原后台的协议、模型和凭据不变。运行时的选择不会覆盖下次启动使用的普通后台。
 
@@ -21,8 +21,8 @@ npm run desktop
 ```
 
 - `npm run desktop:build:local` 会构建使用本地临时签名的 macOS 安装包。发布签名沿用仓库已有的发行流程。
-- 无需设置环境变量即可在后台列表中选择 Skydive。设置 `QWEN_AUDIO_COMPUTER_USE=1` 可在已完成设置且视觉服务配置有效时启动即启用。默认关闭。
-- 可在启动前提供成对的 `QWEN_AUDIO_COMPUTER_BASE_URL` 和 `QWEN_AUDIO_COMPUTER_API_KEY`。未提供这组配置时，使用 `DASHSCOPE_API_KEY` 和百炼默认地址，可通过 `DASHSCOPE_BASE_URL` 自定义地址。两组配置不会混用。
+- 无需设置环境变量即可在后台列表中选择 Skydive。设置 `SIDE_AUDIO_COMPUTER_USE=1` 可在已完成设置且视觉服务配置有效时启动即启用。默认关闭。
+- 可在启动前提供成对的 `SIDE_AUDIO_COMPUTER_BASE_URL` 和 `SIDE_AUDIO_COMPUTER_API_KEY`。未提供这组配置时，使用 `DASHSCOPE_API_KEY` 和百炼默认地址，可通过 `DASHSCOPE_BASE_URL` 自定义地址。两组配置不会混用。
 - 快脑和慢脑默认使用同一个视觉模型，各自保留独立的会话历史。快脑请求 `enable_thinking: false`，慢脑请求 `enable_thinking: true`。推理接口不做静默回退。
 - 需要麦克风、屏幕录制和辅助功能权限。操作中可按 ⌘⇧Esc 本地停止并退出双脑模式。紧急停止快捷键只在执行期间注册。已经发出的操作无法自动撤回。
 - **数据范围**　开启时，除识别到的纯进度追问外，用户流式转写或文本输入会先采集主屏全屏，再由快脑判断是否需要操作，包括闲聊。截图和近期转写发往配置的后台 API，前台的语音回复不作为执行指令。使用隔离桌面，移开敏感内容。前台不接收桌面截图。该模式通过模型提示要求高风险操作前询问，尚无独立的高风险动作审批器。请勿用于敏感生产环境。
@@ -31,7 +31,7 @@ npm run desktop
 
 ```mermaid
 sequenceDiagram
- participant F as Qwen Audio 语音前台
+ participant F as Side Audio 语音前台
  participant I as SkydiveInteraction
  participant G as Skydive Agent
  participant A as 快脑
@@ -103,7 +103,7 @@ sequenceDiagram
 
 ## 模式和状态
 
-Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完整规则，结合人设和运行环境构成固定提示词。桌面状态不写入提示词，内部执行阶段变化和用户开口都不会触发提示词刷新。可以在 `QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR` 下放置同名文件覆盖内置规则。缺少该文件时使用内置 Skydive 规则，普通前台的 `PROMPT.md` 和 `LIVE_PROMPT.md` 独立加载。
+Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完整规则，结合人设和运行环境构成固定提示词。桌面状态不写入提示词，内部执行阶段变化和用户开口都不会触发提示词刷新。可以在 `SIDE_AUDIO_BOT_FRONTEND_PROMPT_DIR` 下放置同名文件覆盖内置规则。缺少该文件时使用内置 Skydive 规则，普通前台的 `PROMPT.md` 和 `LIVE_PROMPT.md` 独立加载。
 
 网关通过 `session.update` 的 `session.tools` 向 Skydive 前台提供唯一的无参数工具 `delegated()`。用户要求操作电脑、补充指令或改口时，前台应只调用这个工具。聊天、咨询和询问进度时正常语音回答。退出 Skydive 后恢复普通提示和工具。
 
@@ -141,10 +141,10 @@ Skydive 前台直接加载 `config/frontend-agent/SKYDIVE_PROMPT.md` 中的完�
 
 桌面端的 Skydive 设置只有「视觉模型」「服务地址」和「API Key」三项。快慢脑共享一个兼容 Chat Completions 的 HTTPS 地址与密钥，普通后台 Agent 的模型不参与。切换服务地址必须重新输入密钥。输入的密钥保存在本机 Gateway 的私有配置文件中，留空保持不变。更改生效时重启内置 Gateway。
 
-在 `config.env` 中使用 `QWEN_AUDIO_COMPUTER_MODEL` 指定视觉模型。旧配置中的 `QWEN_AUDIO_COMPUTER_FAST_MODEL` 仍可读取。以下可选项在 `.env.example` 中默认注释，如需调整，请手动写入 `config.env` 并重启桌面端。
+在 `config.env` 中使用 `SIDE_AUDIO_COMPUTER_MODEL` 指定视觉模型。旧配置中的 `SIDE_AUDIO_COMPUTER_FAST_MODEL` 仍可读取。以下可选项在 `.env.example` 中默认注释，如需调整，请手动写入 `config.env` 并重启桌面端。
 
-- `QWEN_AUDIO_COMPUTER_SLOW_MODEL` 只覆盖慢脑模型。未设置时，慢脑跟随视觉模型。
-- `QWEN_AUDIO_COMPUTER_FAST_FRAMES` 和 `QWEN_AUDIO_COMPUTER_SLOW_FRAMES` 分别控制快慢脑保留的最近截图数，默认值为 5 和 10，取值范围为 1–32。截图窗口按决策帧计数，N 张连续帧覆盖约 N−1 个决策间隔。文件配置优先。
+- `SIDE_AUDIO_COMPUTER_SLOW_MODEL` 只覆盖慢脑模型。未设置时，慢脑跟随视觉模型。
+- `SIDE_AUDIO_COMPUTER_FAST_FRAMES` 和 `SIDE_AUDIO_COMPUTER_SLOW_FRAMES` 分别控制快慢脑保留的最近截图数，默认值为 5 和 10，取值范围为 1–32。截图窗口按决策帧计数，N 张连续帧覆盖约 N−1 个决策间隔。文件配置优先。
 
 ### 屏幕绘画与框选说明
 

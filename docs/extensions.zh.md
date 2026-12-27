@@ -1,4 +1,4 @@
-# 扩展 qwen-audio-agent
+# 扩展 side-audio-bot
 
 本节面向开发者：通过已有扩展接口接入不同客户端、语音服务、后台 Agent 或知识系统。
 只想配置现成能力时，先看[配置总览](configuration.zh.md)与[快速开始](getting-started/quickstart.zh.md)。
@@ -52,7 +52,7 @@ Provider 注册表。
 [Memory Provider](reference/memory-provider.zh.md)
 
 VoiceMem 安装与配置示例：
-[`examples/voicemem`](https://github.com/QwenAudio/qwen-audio-agent/tree/main/examples/voicemem)。
+[`examples/voicemem`](https://github.com/TokenBeat/side-audio-bot/tree/main/examples/voicemem)。
 
 ## 客户端：自己构建
 
@@ -64,7 +64,7 @@ VoiceMem 安装与配置示例：
 取消旧回复并在收集期间阻止提前展示与工具执行；收集结束后用 `submitInput(parts)`
 创建普通用户轮次。`publishClientState(state, data)` 发送 `client.state`，
 `onDisconnect(cleanup)` 清理扩展资源。这些能力只提供给可信注册 handler，
-不从客户端载荷反序列化。[四音区座舱示例](https://github.com/QwenAudio/qwen-audio-agent/blob/main/examples/smart-cockpit/docs/multi-zone.md)
+不从客户端载荷反序列化。[四音区座舱示例](https://github.com/TokenBeat/side-audio-bot/blob/main/examples/smart-cockpit/docs/multi-zone.md)
 的 ASR、批次与座位语义均留在 example 中。
 
 网关在单条 WebSocket 上讲类型化事件。按客户端协议构建自定义客户端，

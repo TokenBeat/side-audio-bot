@@ -6,13 +6,13 @@
 
 ### 新增功能
 
-- macOS 桌面端新增可选的 [Skydive 后台](https://github.com/QwenAudio/qwen-audio-agent/blob/main/docs/desktop/dual-brain.zh.md)。
+- macOS 桌面端新增可选的 [Skydive 后台](https://github.com/TokenBeat/side-audio-bot/blob/main/docs/desktop/dual-brain.zh.md)。
   可以用语音操作电脑、标注屏幕，在执行中改口。通过悬浮球切换后台时，原有后台配置会保留。
 - Google 语音前台新增 Gemini 4 Live、Gemini 3.1 Flash Live Preview 和 Gemini 2.5 Flash Native Audio Preview 12-2025 可选模型。
 - 火山引擎语音前台新增豆包 Seed Realtime 1.0，支持音频输入和工具调用，暂不支持文字、图片和视频输入。
 - 桌面端新增全局麦克风快捷键，默认按 `CommandOrControl+Shift+M` 开关麦克风，效果与点击麦克风按钮相同。
-  可在设置中修改，快捷键被占用时会提示。配置保存在 `QWEN_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT`。
-- 可用 `QWEN_AUDIO_AGENT_ANNOUNCEMENT_INTERVAL_MS` 调整 Realtime 后台任务的进度播报最小间隔，默认 60 秒。
+  可在设置中修改，快捷键被占用时会提示。配置保存在 `SIDE_AUDIO_DESKTOP_MIC_TOGGLE_SHORTCUT`。
+- 可用 `SIDE_AUDIO_BOT_ANNOUNCEMENT_INTERVAL_MS` 调整 Realtime 后台任务的进度播报最小间隔，默认 60 秒。
   只有出现新进展才会播报。此设置不影响用户主动追问、最终结果或 Live 原生委派。
 - 新增可选的 `specstream` Web Search 预设，通过 `SPECSTREAM_API_KEY` 以 fast 档调用 SpecStream MCP 的 `search_web` 工具。
   未配置密钥时不会发出请求，也不会读取自定义 MCP 的地址、Token 或工具名。默认搜索服务仍为 360。MCP 搜索结果新增对 `sources` 数组、`site` 站点名与 `num` 数量参数的支持。
@@ -32,8 +32,8 @@
 - Skydive 默认关闭，目前仅支持 macOS 内置 Gateway 和 Qwen Audio Realtime 前台。开启后，主屏截图和近期转写会发送到配置的视觉服务，
   闲聊也可能触发。使用前请移开敏感内容。执行时按 `⌘⇧Esc` 可紧急停止并退出 Skydive，已经执行的操作不会自动撤销。
   高风险操作的确认依赖模型遵循提示，尚无独立的操作审批机制。
-- `qwenaudio gateway --lan` 现在通过 HTTPS/WSS 提供局域网连接。使用旧 HTTP 配置的手机需更新客户端，
-  在电脑上为每台设备分别运行 `qwenaudio gateway pair`，重新扫码配对。
+- `sideaudio gateway --lan` 现在通过 HTTPS/WSS 提供局域网连接。使用旧 HTTP 配置的手机需更新客户端，
+  在电脑上为每台设备分别运行 `sideaudio gateway pair`，重新扫码配对。
 
 ## 2.2.0
 
@@ -75,7 +75,7 @@
 - 修复豆包 Seeduplex 转写事件被丢弃的问题，相关归一化与兼容处理集中在供应商适配器中。
 - 修复 StepFun 前台已有对话历史时重连超时：消息创建回执匹配兼容 `transcript`，
   保留类型、角色和非空内容检查（#557）。
-- 修复 Linux 上 `qwenaudio gateway install` 生成的 systemd 用户服务无法启动：
+- 修复 Linux 上 `sideaudio gateway install` 生成的 systemd 用户服务无法启动：
   `WorkingDirectory` 不再添加引号，保留路径中的空格并转义 `%`。
 - 修复移动端等客户端配对后无法通过 WebSocket 子协议连接远程 Gateway：凭据格式校验兼容
   Gateway 签发的 22 字符设备 Token；签发、身份验证及静态访问 Token 的长度要求保持不变。
@@ -161,7 +161,7 @@
 - 修复 Google Live 前台携带工具参数时连接被拒绝的问题，使用 `parametersJsonSchema`
   传递原始 JSON Schema；实时回复失败详情进入错误提示和日志，并记录连接关闭码及原因。
 - 修复 Windows ACP 批处理路径或参数含特殊字符时启动失败，以及 npm prefix / Volta 等环境
-  中 Skills 安装无法找到 `npx-cli.js` 的问题；修复 `qwenaudio --version` / `-v` 无法显示版本。
+  中 Skills 安装无法找到 `npx-cli.js` 的问题；修复 `sideaudio --version` / `-v` 无法显示版本。
 - 前台重复工具调用被阻断时返回明确结果并请求本轮最终说明，避免静默等待；改善重复
   Markdown 片段的编辑定位。
 - 更新 Electron、Vite、Zod、body-parser、undici 等安全依赖，修复生产及文档构建链审计问题；
@@ -269,7 +269,7 @@
   保活；WebSocket 沿用 Session 心跳，兼容性的 Task SSE 使用不进入回放与 Session
   Journal 的轻量注释心跳，避免长任务重复写入旧进度文本。
 
-- 修复 Windows 上 `qwenaudio doctor` / `setup` 与桌面版设置页在后台命令位于含空格目录
+- 修复 Windows 上 `sideaudio doctor` / `setup` 与桌面版设置页在后台命令位于含空格目录
   （如默认的 `C:\Program Files\nodejs\npm.cmd`）时，版本探测与全局包核对被 cmd.exe
   截断命令路径、误报"无法确认版本"或包缺失的问题。
 
@@ -289,7 +289,7 @@
 
 - Gateway 接入统一为本机、`--lan` 和 `--tailnet` 三种启动模式；对外连接地址
   独立由 `gateway pair --endpoint` 指定，不再使用启动参数 `--public-url`。
-- 修复 `qwenaudio install --help`、`skill --help`、`config set --help` 与
+- 修复 `sideaudio install --help`、`skill --help`、`config set --help` 与
   `gateway revoke --help` 等子命令在缺少必需参数时报错、不显示帮助的问题。
 - `gateway pair` 默认只生成一个短连接码和二维码，浏览器、桌面端和移动端
   共享 `http(s)://Gateway/c#d.TOKEN`；原生客户端直接通过单条 WebSocket 认证
@@ -341,7 +341,7 @@
   检测命令被 cmd.exe 截断、已登录的后台一律显示为状态未知的问题。
 - 新增 Pi 后台支持：通过社区 `pi-acp` 适配器接入，并支持一键安装。Pi 没有
   内置沙箱与权限审批机制，始终等效于 `full` 权限，请仅在可信环境中使用。
-- 修复 Windows 上 `qwenaudio skill` 各子命令与 Gateway 启动时的技能补装因直接启动
+- 修复 Windows 上 `sideaudio skill` 各子命令与 Gateway 启动时的技能补装因直接启动
   `npx` 报 `spawnSync npx ENOENT` 而失败的问题；现在与 `npx.cmd` 一致，用 node 运行
   npm 自带的 `npx-cli.js`，来源参数不经 cmd.exe 解释。
 
@@ -354,7 +354,7 @@
 - TUI 新增持久化全屏输入区与多模态附件输入，并完善文字、语音和后台任务结果的
   交付一致性。
 - 新增统一的 Agent Skill 安装与管理能力，并在桌面版与 CLI 间共享 Skill 工作区。
-- 新增 Qwen Audio Agent Car 示例，展示实时语音 Agent 在车载场景中的完整应用。
+- 新增 Side Audio Bot Car 示例，展示实时语音 Agent 在车载场景中的完整应用。
 
 ## 1.10.1
 
@@ -395,7 +395,7 @@
 - 重构前台个性化与记忆：明确核心规则、助手画像、用户偏好和长期记忆的边界，
   改用可读的 Markdown 文档与原子记忆操作，并保留旧数据迁移。
 - Web UI 支持英文界面：浏览器语言为非中文时自动显示英文文案，中文环境
-  保持原有文案不变；可通过 localStorage 键 `qwen-audio-lang` 手动指定语言。
+  保持原有文案不变；可通过 localStorage 键 `side-audio-lang` 手动指定语言。
 - 修复后台任务受理、取消与持久化提醒恢复中的可靠性问题。
 
 ## 1.8.0
@@ -423,7 +423,7 @@
 - 修复快捷键唤醒后前台语音连接无法恢复的问题；修复静音期间唤醒词监听失效。
 - 内置 computer-use：每个后台 Agent Session 自动注入 open-computer-use 内置 MCP
   （点击/输入/截屏类工具），后台 Agent 未配置 computer-use 能力时开箱可用；
-  CLI 与桌面版均支持，可用 QWEN_AUDIO_AGENT_COMPUTER_USE=off 关闭。
+  CLI 与桌面版均支持，可用 SIDE_AUDIO_BOT_COMPUTER_USE=off 关闭。
 - 文档双语化：README 英文优先展示（中文版移至 README_ZH），主题文档中英文
   平行并存；新增 Qwen3-TTS 中文稳定配置指南；修复 CI 依赖漏洞。
 
@@ -440,7 +440,7 @@
 
 - 新增定时提醒与进度查询：语音创建一次性或周期性提醒，任务完成、需要授权或到期时
   自动唤醒桌面悬浮球并播报结果。
-- 新增语音唤醒词“你好千问”：空闲超时后桌面端进入休眠，麦克风保持本地监听，说出
+- 新增语音唤醒词“你好煤球”：空闲超时后桌面端进入休眠，麦克风保持本地监听，说出
   唤醒词即可恢复对话；休眠超时与自动隐藏合并为统一的“自动休眠”设置。
 - 桌面版支持 Linux 打包（AppImage + deb）；桌面版数据目录与 CLI 完全隔离，两者
   可同时运行互不干扰。
@@ -458,7 +458,7 @@
 
 ## 1.4.1
 
-- 新增后台 Agent 一键安装：CLI 提供 `qwenaudio install <名称>`，桌面设置页可直接
+- 新增后台 Agent 一键安装：CLI 提供 `sideaudio install <名称>`，桌面设置页可直接
   安装未就绪的后台；安装过程复用官方 npm 包或安装脚本，并按需补齐 ACP 适配器。
 - 桌面悬浮球改为隐藏与唤回体验：支持菜单栏、全局快捷键和语音工具控制，隐藏期间
   保留 Gateway 与后台任务，重新显示后恢复前台语音连接。
@@ -552,14 +552,14 @@
 
 - 统一后台 Setup：OpenCode 和 OpenClaw 优先使用用户安装，并提供固定 npm 包
   自动下载兜底；配置百炼 API Key 和后台模型后可自动完成模型接入。其他 Agent
-  暂时要求用户自行安装配置。新增只读 `qwenaudio setup` 检查及可复用的 JSON 输出。
+  暂时要求用户自行安装配置。新增只读 `sideaudio setup` 检查及可复用的 JSON 输出。
 - 统一 ACP Session 模型覆盖：默认不发送模型设置；显式配置时按标准
   `category: model` 强制设置并验证全部受管 Session，失败时明确报错；新建和
   恢复 Session 的默认模型选择完全交由后台 Agent。后台模型只保留统一配置入口
-  `QWEN_AUDIO_AGENT_BACKEND_MODEL`，不再提供各 Agent 专属的模型变量；模型 ID
+  `SIDE_AUDIO_BOT_BACKEND_MODEL`，不再提供各 Agent 专属的模型变量；模型 ID
   和显示名称匹配不区分大小写，并使用后台返回的规范 ID 完成设置，兼容 Qoder
   等使用不透明模型 ID 的 ACP 后端。
-- 统一后台进程归属：所有后台实例均由 qwen-audio-agent 启动和回收；OpenClaw
+- 统一后台进程归属：所有后台实例均由 side-audio-bot 启动和回收；OpenClaw
   始终使用独立 Gateway、运行状态和 Session 存储，同时复用用户已有能力配置，
   不再连接或影响用户常驻 Gateway。
 - 加强协调 Session 与结果交付：恢复失效时自动建立新的协调 Session，任务完成后
@@ -641,7 +641,7 @@
   安全政策、贡献说明和第三方组件声明。
 - macOS 正式构建启用 hardened runtime、Developer ID 签名与公证；保留独立的
   本地未签名构建命令。
-- 公开仓库迁移至 QwenAudio 组织；固定 GitHub Actions 提交并收紧工作流权限，
+- 公开仓库迁移至 TokenBeat 组织；固定 GitHub Actions 提交并收紧工作流权限，
   补充隐私说明、Dependabot 和结构化 Issue/PR 模板。
 
 ## 0.2.0

@@ -155,7 +155,7 @@ function renderOrbAppearance(appearance) {
   else document.body.style.removeProperty('--orb-skin-color')
 }
 
-window.qwenAudioAgentDesktop.onSettingsOrbAppearance(renderOrbAppearance)
+window.sideAudioBotDesktop.onSettingsOrbAppearance(renderOrbAppearance)
 
 let setupStep = ''
 let permissionRequest = ''
@@ -201,7 +201,7 @@ const realtimeForm = createRealtimeSettingsForm({
   pickerRoot: document.querySelector('#realtime-provider'),
   panel: document.querySelector('#realtime-settings-panel'),
   translate: t,
-  openExternal: url => window.qwenAudioAgentDesktop.openExternal(url),
+  openExternal: url => window.sideAudioBotDesktop.openExternal(url),
   onChange: refreshBackendVoiceReuse,
 })
 
@@ -220,7 +220,7 @@ function selectSettingsTab(value, { focus = false } = {}) {
     panel.hidden = panel.dataset.settingsPanel !== selected
   }
   if (selected !== 'backend') setBackendPickerOpen(false)
-  localStorage.setItem('qwen-audio-agent.settings-tab', selected)
+  localStorage.setItem('side-audio-bot.settings-tab', selected)
   if (settings && selected === 'app') void refreshPermissions()
 }
 
@@ -236,7 +236,7 @@ for (const tab of settingsTabs) {
     selectSettingsTab(visible[next].dataset.settingsTab, { focus: true })
   })
 }
-selectSettingsTab(localStorage.getItem('qwen-audio-agent.settings-tab'))
+selectSettingsTab(localStorage.getItem('side-audio-bot.settings-tab'))
 
 function renderWakeShortcutStatus(registered) {
   recordWakeShortcut.classList.toggle('invalid', registered === false)
@@ -276,7 +276,7 @@ function renderWakeShortcut() {
 
 async function restoreWakeShortcutRegistration() {
   try {
-    const registered = await window.qwenAudioAgentDesktop.resumeWakeShortcut()
+    const registered = await window.sideAudioBotDesktop.resumeWakeShortcut()
     renderWakeShortcutStatus(registered)
   } catch {
     renderWakeShortcutStatus(false)
@@ -326,7 +326,7 @@ function renderMicToggleShortcut() {
 
 async function restoreMicToggleShortcutRegistration() {
   try {
-    const registered = await window.qwenAudioAgentDesktop.resumeMicToggleShortcut()
+    const registered = await window.sideAudioBotDesktop.resumeMicToggleShortcut()
     renderMicToggleShortcutStatus(registered)
   } catch {
     renderMicToggleShortcutStatus(false)
@@ -359,7 +359,7 @@ recordWakeShortcut.addEventListener('click', async () => {
   }
   await stopMicToggleShortcutRecording()
   try {
-    await window.qwenAudioAgentDesktop.pauseWakeShortcut()
+    await window.sideAudioBotDesktop.pauseWakeShortcut()
     recordingWakeShortcut = true
     recordWakeShortcut.blur()
     renderWakeShortcut()
@@ -390,7 +390,7 @@ recordMicToggleShortcut.addEventListener('click', async () => {
   }
   await stopWakeShortcutRecording()
   try {
-    await window.qwenAudioAgentDesktop.pauseMicToggleShortcut()
+    await window.sideAudioBotDesktop.pauseMicToggleShortcut()
     recordingMicToggleShortcut = true
     recordMicToggleShortcut.blur()
     renderMicToggleShortcut()
@@ -477,11 +477,11 @@ function renderUpdater(status) {
 
 checkUpdates.addEventListener('click', () => {
   if (updaterState?.phase === 'downloaded') {
-    void window.qwenAudioAgentDesktop.installUpdate()
+    void window.sideAudioBotDesktop.installUpdate()
     return
   }
   checkUpdates.disabled = true
-  window.qwenAudioAgentDesktop.checkUpdates()
+  window.sideAudioBotDesktop.checkUpdates()
     .then(renderUpdater)
     .catch(() => {
       checkUpdates.disabled = false
@@ -489,13 +489,13 @@ checkUpdates.addEventListener('click', () => {
 })
 
 openLogs.addEventListener('click', () => {
-  window.qwenAudioAgentDesktop.openLogs().catch(error => {
+  window.sideAudioBotDesktop.openLogs().catch(error => {
     showMessage(friendlyError(error, t('无法打开日志目录')), 'error')
   })
 })
 
-window.qwenAudioAgentDesktop.onUpdaterStatus(renderUpdater)
-window.qwenAudioAgentDesktop.loadUpdaterStatus()
+window.sideAudioBotDesktop.onUpdaterStatus(renderUpdater)
+window.sideAudioBotDesktop.loadUpdaterStatus()
   .then(renderUpdater)
   .catch(() => {})
 
@@ -897,7 +897,7 @@ function showNodejsInstallGuidance(text, backendId, manual) {
   link.className = 'message-link'
   link.textContent = t('下载 Node.js')
   link.addEventListener('click', () => {
-    window.qwenAudioAgentDesktop.openExternal('https://nodejs.org/')
+    window.sideAudioBotDesktop.openExternal('https://nodejs.org/')
   })
   message.append(' ', link)
 }
@@ -923,7 +923,7 @@ async function installBackendRow(id, { manual = false } = {}) {
   updateApplyState()
   sizeBackendPicker({ keepVisible: true })
   try {
-    const result = await window.qwenAudioAgentDesktop.installBackend(id)
+    const result = await window.sideAudioBotDesktop.installBackend(id)
     if (result?.report) backendReport = result.report
     if (!result?.ok) {
       const code = result?.error?.code
@@ -962,7 +962,7 @@ async function installBackendRow(id, { manual = false } = {}) {
   if (configureInstalledBackend) await openManualBackend(id)
 }
 
-window.qwenAudioAgentDesktop.onBackendInstallProgress(progress => {
+window.sideAudioBotDesktop.onBackendInstallProgress(progress => {
   if (!installingBackend || progress?.backend !== installingBackend) return
   if (progress.phase === 'start') {
     backendInstall.phase = 'installing'
@@ -1126,7 +1126,7 @@ async function openManualBackend(id) {
     return
   }
   try {
-    const result = await window.qwenAudioAgentDesktop.configureBackend(id, { native: true })
+    const result = await window.sideAudioBotDesktop.configureBackend(id, { native: true })
     pendingBackendConfiguration = id
     selectBackend(id, { manual: true })
     showMessage(result?.action?.hint
@@ -1238,7 +1238,7 @@ async function refreshPermissions() {
   if (permissionRequest || !permissionList.getClientRects().length) return
   const read = ++permissionRead
   try {
-    const statuses = await window.qwenAudioAgentDesktop.loadDesktopPermissions()
+    const statuses = await window.sideAudioBotDesktop.loadDesktopPermissions()
     if (read !== permissionRead) return
     renderPermissions(statuses)
     permissionError.hidden = true
@@ -1251,7 +1251,7 @@ async function refreshPermissions() {
 
 document.querySelector('#reveal-accessibility-helper').addEventListener('click', async () => {
   try {
-    await window.qwenAudioAgentDesktop.revealAccessibilityHelper()
+    await window.sideAudioBotDesktop.revealAccessibilityHelper()
   } catch (error) {
     permissionError.hidden = false
     permissionError.textContent = friendlyError(error, t('无法找到桌面操作组件。'))
@@ -1268,8 +1268,8 @@ permissionList.addEventListener('click', async event => {
   permissionError.hidden = true
   try {
     const statuses = retryScreen
-      ? await window.qwenAudioAgentDesktop.retryScreenPermission()
-      : await window.qwenAudioAgentDesktop.requestDesktopPermission(permissionRequest)
+      ? await window.sideAudioBotDesktop.retryScreenPermission()
+      : await window.sideAudioBotDesktop.requestDesktopPermission(permissionRequest)
     if (permissionRequest === 'accessibility') accessibilitySettingsOpened = true
     if (permissionRequest === 'screen') screenSettingsOpened = true
     renderPermissions(statuses)
@@ -1613,7 +1613,7 @@ async function refreshRuntime() {
   refreshingRuntime = true
   try {
     const appliedSettings = settings
-    const nextRuntime = await window.qwenAudioAgentDesktop.loadRuntimeStatus()
+    const nextRuntime = await window.sideAudioBotDesktop.loadRuntimeStatus()
     if (applying || settings !== appliedSettings) return
     runtime = nextRuntime
     renderRuntime()
@@ -1648,7 +1648,7 @@ async function refreshRuntime() {
 async function detectBackendOptions(force = false) {
   refreshBackends.disabled = true
   try {
-    backendReport = await window.qwenAudioAgentDesktop.detectBackends(
+    backendReport = await window.sideAudioBotDesktop.detectBackends(
       force ? { force: true } : undefined,
     )
     renderBackendOptions(selectedBackend() || settings?.agentProtocol)
@@ -1852,7 +1852,7 @@ orbSkinSelect.addEventListener('change', () => {
 importSkinButton.addEventListener('click', async () => {
   importSkinButton.disabled = true
   try {
-    const imported = await window.qwenAudioAgentDesktop.importSkin()
+    const imported = await window.sideAudioBotDesktop.importSkin()
     if (!imported) return
     skins = [
       ...skins.filter(skin => skin.id !== imported.id),
@@ -1877,7 +1877,7 @@ removeSkinButton.addEventListener('click', async () => {
   if (!skin) return
   removeSkinButton.disabled = true
   try {
-    await window.qwenAudioAgentDesktop.removeSkin(id)
+    await window.sideAudioBotDesktop.removeSkin(id)
     skins = skins.filter(item => item.id !== id)
     // 删掉的可能正是当前皮肤：回到内置外观，由用户点应用持久化。
     renderSkinOptions('fluid')
@@ -1906,7 +1906,7 @@ applyNodePath.addEventListener('click', async () => {
   pendingNodePathBackend = ''
   pendingNodePathManual = false
   try {
-    await window.qwenAudioAgentDesktop.setNodePath(path)
+    await window.sideAudioBotDesktop.setNodePath(path)
     nodePathRow.hidden = true
     showMessage(t('路径已保存，正在重新检测…'))
     await detectBackendOptions(true)
@@ -1939,7 +1939,7 @@ function syncBackendSettings(value) {
   activeBackend = value.activeBackend === COMPUTER_BACKEND ? COMPUTER_BACKEND : settings.agentProtocol
 }
 
-window.qwenAudioAgentDesktop.onComputerModeChanged?.(enabled => {
+window.sideAudioBotDesktop.onComputerModeChanged?.(enabled => {
   if (!settings || applying) return
   const follow = selectedBackend() === activeBackend
   activeBackend = enabled ? COMPUTER_BACKEND : settings.agentProtocol
@@ -1964,7 +1964,7 @@ form.addEventListener('submit', async event => {
     }
     if (setupStep === 'done') {
       try {
-        await window.qwenAudioAgentDesktop.openSetupAssistant()
+        await window.sideAudioBotDesktop.openSetupAssistant()
       } catch {
         showMessage(t('无法打开语音助手'), 'error')
       }
@@ -1983,7 +1983,7 @@ form.addEventListener('submit', async event => {
   showMessage(t('正在应用…'))
   try {
     const previousReuse = settings.backendVoiceReuse || ''
-    const result = await window.qwenAudioAgentDesktop.saveSettings(formSettings())
+    const result = await window.sideAudioBotDesktop.saveSettings(formSettings())
     if (applyingInstalledBackend) backendInstall.phase = 'applied'
     settings = result.settings
     syncBackendSettings(result)
@@ -2034,7 +2034,7 @@ form.addEventListener('submit', async event => {
   }
 })
 
-window.qwenAudioAgentDesktop.loadSettings().then(value => {
+window.sideAudioBotDesktop.loadSettings().then(value => {
   renderMicToggleShortcutStatus(value.micToggleShortcutRegistered)
   settings = value.settings
   renderOrbAppearance(value.orbAppearance || { skin: settings.orbSkin })

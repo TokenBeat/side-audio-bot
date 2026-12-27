@@ -14,7 +14,7 @@ export async function loadSkydiveHost({
   const { nativeInputAvailable, pixelHost } = await import('../../../packages/skydive/desktop/pixel-control.mjs')
   if (!packaged) return nativeInputAvailable() ? pixelHost : null
 
-  // The signed Qwen Audio Agent process must both request access and post the
+  // The signed Side Audio Bot process must both request access and post the
   // events. Launching process.execPath again would open another app instance.
   const { createHostInput } = await import('../../../packages/skydive/desktop/host-input.mjs')
   return options => {

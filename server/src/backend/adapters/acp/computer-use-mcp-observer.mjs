@@ -10,7 +10,7 @@ const child = spawn(managedCapture ? launcher : process.execPath, managedCapture
   env: managedCapture ? { ...process.env, OPEN_COMPUTER_USE_DISABLE_APP_AGENT_PROXY: '0' } : process.env,
   stdio: ['pipe', 'pipe', 'inherit'],
 })
-const sideChannel = createConnection(process.env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET)
+const sideChannel = createConnection(process.env.SIDE_AUDIO_DESKTOP_COMPUTER_USE_SOCKET)
 sideChannel.on('error', () => {})
 
 const tools = new Set([

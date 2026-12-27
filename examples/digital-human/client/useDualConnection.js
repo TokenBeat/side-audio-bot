@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { GatewayClient } from 'qwen-audio-agent/gateway-client-sdk'
-import { acceptsGatewayVoiceState } from 'qwen-audio-agent/gateway-client-state'
+import { GatewayClient } from 'side-audio-bot/gateway-client-sdk'
+import { acceptsGatewayVoiceState } from 'side-audio-bot/gateway-client-state'
 import { getRendererAdapter } from './renderer-adapters.mjs'
 
 // This example is a normal Gateway Client. The renderer is a second,

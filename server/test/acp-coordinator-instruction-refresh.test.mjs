@@ -102,7 +102,7 @@ function harness(t, {
 }
 
 function registryPath(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-instruction-refresh-'))
+  const directory = mkdtempSync(join(tmpdir(), 'sideaudio-instruction-refresh-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   return join(directory, 'acp-sessions.json')
 }
@@ -127,7 +127,7 @@ for (const protocol of backendIds()) {
       const shouldRefresh = [1, 21, 41].includes(round)
       const text = promptText(h.calls.at(-1).prompt)
       assert.equal(hasRules(h.calls.at(-1)), shouldRefresh, `round ${round}`)
-      assert.equal(text.includes('<qwen_audio_agent_backend_profile>'), shouldRefresh)
+      assert.equal(text.includes('<side_audio_bot_backend_profile>'), shouldRefresh)
       assert.equal(text.split(instructions).length - 1, shouldRefresh ? 1 : 0)
       if (h.backend.profile.sessionInstructions) {
         assert.equal(text.includes(h.backend.profile.sessionInstructions), shouldRefresh)

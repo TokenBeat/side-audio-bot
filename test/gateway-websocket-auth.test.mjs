@@ -14,7 +14,7 @@ test('encodes a browser-safe WebSocket bearer without selecting the credential',
   const protocols = gatewayWebSocketProtocols(TOKEN)
   assert.deepEqual(protocols, [
     GATEWAY_WEBSOCKET_PROTOCOL,
-    `qwaudio.bearer.${TOKEN}`,
+    `sideaudio.bearer.${TOKEN}`,
   ])
   assert.equal(gatewayWebSocketBearer(protocols.join(', ')), TOKEN)
   assert.equal(selectGatewayWebSocketProtocol(new Set(protocols)), GATEWAY_WEBSOCKET_PROTOCOL)
@@ -23,7 +23,7 @@ test('encodes a browser-safe WebSocket bearer without selecting the credential',
 test('rejects malformed WebSocket bearer values', () => {
   assert.deepEqual(gatewayWebSocketProtocols(), [])
   assert.throws(() => gatewayWebSocketProtocols('not a token'))
-  assert.equal(gatewayWebSocketBearer('qwaudio.bearer.short'), '')
+  assert.equal(gatewayWebSocketBearer('sideaudio.bearer.short'), '')
   assert.equal(selectGatewayWebSocketProtocol(new Set(['other'])), false)
 })
 
@@ -32,5 +32,5 @@ test('accepts the 128-bit device tokens the Gateway issues', () => {
   assert.equal(token.length, 22)
   assert.equal(gatewayWebSocketBearer(gatewayWebSocketProtocols(token).join(', ')), token)
   assert.throws(() => gatewayWebSocketProtocols(token.slice(1)))
-  assert.equal(gatewayWebSocketBearer(`qwaudio.bearer.${token.slice(1)}`), '')
+  assert.equal(gatewayWebSocketBearer(`sideaudio.bearer.${token.slice(1)}`), '')
 })

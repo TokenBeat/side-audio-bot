@@ -59,7 +59,7 @@ export async function buildDesktopComputerUse(root, { universal = false } = {}) 
     const infoPlist = join(app, 'Contents', 'Info.plist')
     // Keep the helper's bundle identifier so macOS can recognize existing grants.
     for (const key of ['CFBundleDisplayName', 'CFBundleName']) {
-      run('/usr/bin/plutil', ['-replace', key, '-string', 'Qwen Audio Agent', infoPlist])
+      run('/usr/bin/plutil', ['-replace', key, '-string', 'Side Audio Bot', infoPlist])
     }
     // Development launches with Launch Services to give the helper its own AX identity.
     if (!universal) run('codesign', ['--force', '--sign', '-', app])

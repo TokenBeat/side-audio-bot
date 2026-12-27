@@ -4,13 +4,13 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Resolve only PUBLIC exports to checkout source. A source-copied example
-// instead resolves the installed qwen-audio-agent package.
+// instead resolves the installed side-audio-bot package.
 const root = new URL('../../', import.meta.url)
 const manifest = new URL('package.json', root)
 const pkg = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : null
-const alias = pkg?.name === 'qwen-audio-agent'
+const alias = pkg?.name === 'side-audio-bot'
   ? Object.entries(pkg.exports).filter(([, target]) => typeof target === 'string' && !target.includes('*'))
-    .map(([key, target]) => ({ find: `qwen-audio-agent/${key.slice(2)}`, replacement: fileURLToPath(new URL(target, root)) }))
+    .map(([key, target]) => ({ find: `side-audio-bot/${key.slice(2)}`, replacement: fileURLToPath(new URL(target, root)) }))
   : []
 
 export default defineConfig({

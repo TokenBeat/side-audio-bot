@@ -4,7 +4,7 @@ import { createGatewayApplication } from './gateway-application.mjs'
 // must remain runnable without installing the optional desktop agent.
 let createInteraction
 if (process.platform === 'darwin' && process.parentPort
-  && ['0', '1'].includes(process.env.QWEN_AUDIO_COMPUTER_USE)) {
+  && ['0', '1'].includes(process.env.SIDE_AUDIO_COMPUTER_USE)) {
   const { createSkydiveInteractionFactory } = await import('../interaction/skydive.mjs')
   createInteraction = createSkydiveInteractionFactory({ port: process.parentPort })
 }

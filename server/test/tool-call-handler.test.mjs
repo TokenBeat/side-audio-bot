@@ -2890,7 +2890,7 @@ test('replaces one exact Markdown fragment', async () => {
 })
 
 test('renames a real Markdown preference once despite a commented template duplicate and summarizes it', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'qwaudio-tool-memory-rename-'))
+  const directory = mkdtempSync(join(tmpdir(), 'sideaudio-tool-memory-rename-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const filePath = join(directory, 'USER.md')
   const oldText = '- 称呼：老板'

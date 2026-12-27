@@ -29,7 +29,7 @@ export function inspectBackendRuntimePackage(id, {
     return {
       ready: false,
       source: 'missing',
-      issue: `缺少或不可用的 ${spec.name}；请运行 qwenaudio install ${id}`,
+      issue: `缺少或不可用的 ${spec.name}；请运行 sideaudio install ${id}`,
     }
   }
 }

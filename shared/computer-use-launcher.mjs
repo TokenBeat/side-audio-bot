@@ -11,7 +11,7 @@ export function unpackedAsarPath(path) {
 }
 
 export function computerUseLauncher(env = process.env) {
-  const setting = String(env.QWEN_AUDIO_AGENT_COMPUTER_USE ?? '').trim().toLowerCase()
+  const setting = String(env.SIDE_AUDIO_BOT_COMPUTER_USE ?? '').trim().toLowerCase()
   if (['false', 'off', '0', 'no', 'disabled'].includes(setting)) return null
 
   try {

@@ -28,7 +28,7 @@ const previewPlacementSource = sourceBetween(
 )
 const taskSurfaceSource = sourceBetween(
   'function updateDesktopTaskSurface(',
-  "\nipcMain.on('qwen-audio-agent:task-card-count'",
+  "\nipcMain.on('side-audio-bot:task-card-count'",
 )
 const dragEndSource = sourceBetween('  onDragEnd: () => {', '\n  },\n})')
   .slice('  onDragEnd: () => {'.length)

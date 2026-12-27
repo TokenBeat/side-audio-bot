@@ -438,7 +438,7 @@ test('已提交工具的 JSON 结果以结构化事实进入回执，不截成�
   await run(false)
   await run(true)
   const receipt = events.flatMap(event => event.data?.artifact?.parts || [])
-    .find(part => part.content?.value?.schema === 'qwen-audio-agent/customer-service-execution-receipt@1')
+    .find(part => part.content?.value?.schema === 'side-audio-bot/customer-service-execution-receipt@1')
     ?.content.value
   assert.deepEqual(receipt.committedOperations[0].result,
     { status: 'success', refund_id: 'REF-1', amount: 218.4 })

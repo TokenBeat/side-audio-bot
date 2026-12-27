@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-用于音乐聊天与语音播放控制的服务端配置示例，将标准 qwen-audio-agent Gateway、音乐陪伴人设
+用于音乐聊天与语音播放控制的服务端配置示例，将标准 side-audio-bot Gateway、音乐陪伴人设
 与外部 [VoiceAgent-MoeKoeMusic-Mobile](https://github.com/juhayna-zh/VoiceAgent-MoeKoeMusic-Mobile)
 客户端组合，展示 Frontend Profile 注入和 [GCP 7.0](../../docs/gateway-protocol.zh.md)
 客户端自有工具接入，无需修改核心或增加服务端依赖。移动 App 及其播放器实现不在本仓库内，
@@ -57,14 +57,14 @@ Gateway 把它们映射为 DashScope 原生 function-calling；模型决定调�
 | `web_search` | 联网搜索，返回摘要与来源引用 |
 | `fetch_url` | 抓取指定网页正文 |
 
-> 内置联网工具可用 `QWEN_AUDIO_WEB_TOOLS_ENABLED=false` 关闭，搜索源用
-> `QWEN_AUDIO_WEB_SEARCH_PROVIDER` 配置（详见仓库根 `.env.example` 与配置文档）。
+> 内置联网工具可用 `SIDE_AUDIO_WEB_TOOLS_ENABLED=false` 关闭，搜索源用
+> `SIDE_AUDIO_WEB_SEARCH_PROVIDER` 配置（详见仓库根 `.env.example` 与配置文档）。
 
 ## 架构边界
 
 | 部分 | 职责 | 位置 |
 | --- | --- | --- |
-| qwen-audio-agent Gateway | 会话、语音 Provider（DashScope Realtime）、VAD、音频转码、人设注入、内置联网检索、把客户端工具映射为 function-calling | 本仓库的标准 Gateway 进程 |
+| side-audio-bot Gateway | 会话、语音 Provider（DashScope Realtime）、VAD、音频转码、人设注入、内置联网检索、把客户端工具映射为 function-calling | 本仓库的标准 Gateway 进程 |
 | 本示例 | 环境变量装配与 Frontend Profile 人设文件 | [start.mjs](start.mjs)、[frontend-profile.json](frontend-profile.json) |
 | 移动客户端 | 麦克风采集、PCM 播放、UI、**注册并执行播放器工具** | 独立仓库 [VoiceAgent-MoeKoeMusic-Mobile](https://github.com/juhayna-zh/VoiceAgent-MoeKoeMusic-Mobile) |
 
@@ -98,12 +98,12 @@ App 仅需填写 Gateway 访问 token。
 
 ```bash
 # 终端 1，从本仓库的上级目录执行
-cd qwen-audio-agent
+cd side-audio-bot
 npm ci
 cp -n examples/music-assistant/.env.example examples/music-assistant/.env
 # 编辑示例 .env：填入 QWEN_AUDIO_REALTIME_API_KEY。
 # 手机真机接入还需设 HOST=0.0.0.0 和
-# QWEN_AUDIO_GATEWAY_ACCESS_TOKEN（至少 24 字符的随机 token）。
+# SIDE_AUDIO_GATEWAY_ACCESS_TOKEN（至少 24 字符的随机 token）。
 # 可选：AGENT_PROTOCOL=none，避免使用已有后台 Agent。
 npm run example:music-assistant        # 启动 Gateway，默认 ws://127.0.0.1:3101
 ```
@@ -135,7 +135,7 @@ cd VoiceAgent-MoeKoeMusic-Mobile
 | 字段 | 填什么 |
 | --- | --- |
 | **Gateway 地址** | 后台的 ws 地址，形如 `ws://<后台机器IP>:3101`，只填到端口即可（App 会自动补 `/api/realtime`）。iOS 模拟器与 Mac 共享网络栈，用 `ws://127.0.0.1:3101`。 |
-| **Token** | 与后台 `.env` 里 `QWEN_AUDIO_GATEWAY_ACCESS_TOKEN` **一致**的值。**回环连接（模拟器 / 本机）免 token**；手机等跨设备连接必须填。 |
+| **Token** | 与后台 `.env` 里 `SIDE_AUDIO_GATEWAY_ACCESS_TOKEN` **一致**的值。**回环连接（模拟器 / 本机）免 token**；手机等跨设备连接必须填。 |
 
 真机 / 跨机器接入要点：
 
@@ -157,10 +157,10 @@ Gateway；这不会清除已持久化的数据。
 | `QWEN_AUDIO_REALTIME_API_KEY` | 是 | - | DashScope Realtime 模型凭据，只留在 Gateway 侧 |
 | `QWEN_AUDIO_REALTIME_PROVIDER` | 固定 | `dashscope` | 本示例启动脚本强制设置 |
 | `QWEN_AUDIO_REALTIME_MODEL` | 否 | `qwen-audio-3.1-realtime-plus` | 语音模型 |
-| `QWEN_AUDIO_FRONTEND_PROFILE` | 否 | 本示例 `frontend-profile.json` | 在 shell 或示例 `.env` 中覆盖以更换人设 |
+| `SIDE_AUDIO_FRONTEND_PROFILE` | 否 | 本示例 `frontend-profile.json` | 在 shell 或示例 `.env` 中覆盖以更换人设 |
 | `HOST` / `PORT` | 否 | `127.0.0.1` / `3101` | 监听地址；真机接入设 `HOST=0.0.0.0` |
-| `QWEN_AUDIO_GATEWAY_ACCESS_TOKEN` | 远程时是 | - | 固定访问密钥（≥ 24 字符），客户端经 `Authorization: Bearer` 携带 |
-| `QWEN_AUDIO_WEB_TOOLS_ENABLED` | 否 | `true` | 关闭内置联网检索工具（`web_search` / `fetch_url`） |
+| `SIDE_AUDIO_GATEWAY_ACCESS_TOKEN` | 远程时是 | - | 固定访问密钥（≥ 24 字符），客户端经 `Authorization: Bearer` 携带 |
+| `SIDE_AUDIO_WEB_TOOLS_ENABLED` | 否 | `true` | 关闭内置联网检索工具（`web_search` / `fetch_url`） |
 | `AGENT_PROTOCOL` | 否 | 继承已有配置，否则无后台 | 音乐工具不需要后台；设为 `none` 可显式禁用已有后台 |
 
 普通设置优先级：shell 环境变量 > 示例 `.env` > 仓库根 `.env.local` > 仓库根 `.env` >
@@ -172,12 +172,12 @@ Gateway；这不会清除已持久化的数据。
 
 | 数据 | 默认位置 |
 | --- | --- |
-| 共享配置、人设、身份 | `~/.config/qwaudio/config.env`、`ASSISTANT.md`、`identity.env` |
-| 偏好、记忆、笔记 | `~/.config/qwaudio/data/` |
-| Gateway 任务/会话状态与日志 | `~/.config/qwaudio/state/`（日志在 `state/logs/`） |
+| 共享配置、人设、身份 | `~/.config/sideaudio/config.env`、`ASSISTANT.md`、`identity.env` |
+| 偏好、记忆、笔记 | `~/.config/sideaudio/data/` |
+| Gateway 任务/会话状态与日志 | `~/.config/sideaudio/state/`（日志在 `state/logs/`） |
 
-`QWAUDIO_CONFIG_DIR`（或 `XDG_CONFIG_HOME`）改变产品根目录；`QWAUDIO_DATA_DIR`、
-`QWAUDIO_STATE_DIR`、`QWAUDIO_CACHE_DIR` 可分别覆盖目录。启动会复用已有文件并创建缺失的
+`SIDEAUDIO_CONFIG_DIR`（或 `XDG_CONFIG_HOME`）改变产品根目录；`SIDEAUDIO_DATA_DIR`、
+`SIDEAUDIO_STATE_DIR`、`SIDEAUDIO_CACHE_DIR` 可分别覆盖目录。启动会复用已有文件并创建缺失的
 标准文件，不会用示例设置替换已有配置。记忆、已存储的任务/会话状态和日志在停服后保留；
 具体记录内容取决于启用的功能，详见通用配置文档。
 
@@ -187,7 +187,7 @@ App 自行管理本地存储，清理本地文件不会删除服务提供方的�
 
 不要提交 `.env`、API key、访问 token 或 `identity.env`。清理前停止 Gateway，确认实际
 目录、备份所需数据，仅移除本次测试独有的文件/设置。删除示例 `.env` 不会清除共享状态或
-其他位置保存的凭据；不要删除整个共享 `~/.config/qwaudio`，其中可能有其他助手的数据。
+其他位置保存的凭据；不要删除整个共享 `~/.config/sideaudio`，其中可能有其他助手的数据。
 远端保留策略以各服务条款为准。
 
 ## 验证与限制
@@ -205,7 +205,7 @@ node examples/music-assistant/verify.mjs
 
 预期回归测试全部通过；握手检查打印 `verify ok: session.ready received`、协商出的
 协议/能力并以 0 退出。验证远程 Gateway 时，在该终端导出
-`QWEN_AUDIO_GATEWAY_ACCESS_TOKEN`；`verify.mjs` 不读取示例 `.env`。握手成功不代表
+`SIDE_AUDIO_GATEWAY_ACCESS_TOKEN`；`verify.mjs` 不读取示例 `.env`。握手成功不代表
 DashScope 音频、原生 App 构建或播放工具执行已验证。
 
 真实服务验收需在实际客户端完成上述交互，确认可听到语音、出现转写、回复为简短中文，
@@ -233,7 +233,7 @@ DashScope 音频、原生 App 构建或播放工具执行已验证。
   [模型目录](../../shared/realtime-model-catalog.mjs)）。启动脚本固定 DashScope；改用其他
   供应商需要修改启动脚本并验证音频/工具兼容性。
 - **恢复默认 Gateway（不带音乐人设）**：不使用本启动脚本，在仓库根运行 `npm start`，
-  并移除 shell/仓库根/用户配置中仍指向音乐人设的 `QWEN_AUDIO_FRONTEND_PROFILE`。
+  并移除 shell/仓库根/用户配置中仍指向音乐人设的 `SIDE_AUDIO_FRONTEND_PROFILE`。
   共享记忆和其他设置保持不变。
 
 ## 作者与致谢

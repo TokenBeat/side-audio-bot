@@ -53,7 +53,7 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
     },
   }
   for (const [name, handler] of Object.entries(handlers)) {
-    ipcMain.handle(`qwen-audio-agent:${name}`, handler)
+    ipcMain.handle(`side-audio-bot:${name}`, handler)
   }
   const window = new BrowserWindow({
     width: 650, height: 760, show: false,
@@ -206,18 +206,18 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
       language.value = 'zh-CN'
       language.dispatchEvent(new Event('change', { bubbles: true }))
     })()`)
-    if (process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR) {
+    if (process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR) {
       const { writeFile } = require('node:fs/promises')
       await evaluate(`document.querySelector('#voice-tab').click()`)
       await new Promise(resolve => setTimeout(resolve, 150))
-      await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-settings.png'), (await window.webContents.capturePage()).toPNG())
+      await writeFile(resolve(process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-settings.png'), (await window.webContents.capturePage()).toPNG())
       await evaluate(`document.querySelector('#realtime-provider > button').click()`)
       await new Promise(resolve => setTimeout(resolve, 150))
-      await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-picker.png'), (await window.webContents.capturePage()).toPNG())
+      await writeFile(resolve(process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-picker.png'), (await window.webContents.capturePage()).toPNG())
       await evaluate(`document.querySelector('#realtime-provider > button').click()`)
       await evaluate(`selectFrontend('minicpm-o')`)
       await new Promise(resolve => setTimeout(resolve, 150))
-      await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-disabled-fields.png'), (await window.webContents.capturePage()).toPNG())
+      await writeFile(resolve(process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-disabled-fields.png'), (await window.webContents.capturePage()).toPNG())
       await evaluate(`selectFrontend('stepfun')`)
     }
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('#realtime-provider > button')).display`), 'flex')
@@ -305,11 +305,11 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
     })`)
     assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeModel]').checkValidity()`), true)
     assert.equal(await evaluate(`document.querySelector('[data-setting=realtimeVoice]').value`), '')
-    if (process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR) {
+    if (process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR) {
       const { writeFile } = require('node:fs/promises')
       await evaluate(`document.querySelector('#voice-tab').click()`)
       await new Promise(resolve => setTimeout(resolve, 150))
-      await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-supported-model.png'), (await window.webContents.capturePage()).toPNG())
+      await writeFile(resolve(process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-supported-model.png'), (await window.webContents.capturePage()).toPNG())
     }
 
     assert.deepEqual(await evaluate(`(() => {
@@ -353,10 +353,10 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
     })()`), { value: 'unsupported-model', error: true, selected: 'unsupported-model（不支持）', voiceVisible: true, focused: true })
     assert.equal(saves, links.length + 1, 'Unsupported models must not reach settings-save')
     assert.doesNotMatch(rendererMessages.join('\n'), /not focusable/)
-    if (process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR) {
+    if (process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR) {
       const { writeFile } = require('node:fs/promises')
       await new Promise(resolve => setTimeout(resolve, 150))
-      await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-unsupported-model.png'), (await window.webContents.capturePage()).toPNG())
+      await writeFile(resolve(process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-unsupported-model.png'), (await window.webContents.capturePage()).toPNG())
     }
 
     settings = { ...settings, gatewayUrl: 'https://gateway.example' }
@@ -405,10 +405,10 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
         voiceVisible: !document.querySelector('#voice-settings').hidden }
     })()`), { enabled: true, error: 'Model is not supported. Select a listed model.', voiceVisible: true })
     assert.equal(saves, links.length + 2, 'Unsupported models must still prevent local model configuration')
-    if (process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR) {
+    if (process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR) {
       const { writeFile } = require('node:fs/promises')
       await new Promise(resolve => setTimeout(resolve, 150))
-      await writeFile(resolve(process.env.QWAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-unsupported-model-en.png'), (await window.webContents.capturePage()).toPNG())
+      await writeFile(resolve(process.env.SIDEAUDIO_SMOKE_SCREENSHOT_DIR, 'voice-unsupported-model-en.png'), (await window.webContents.capturePage()).toPNG())
     }
 
     // An application update can change model defaults without changing fields.
@@ -515,6 +515,6 @@ module.exports = async function settingsSmoke({ BrowserWindow, ipcMain }) {
     throw new Error(`${error.stack || error.message}\n${rendererMessages.join('\n')}`, { cause: error })
   } finally {
     window.destroy()
-    for (const name of Object.keys(handlers)) ipcMain.removeHandler(`qwen-audio-agent:${name}`)
+    for (const name of Object.keys(handlers)) ipcMain.removeHandler(`side-audio-bot:${name}`)
   }
 }

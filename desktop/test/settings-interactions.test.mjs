@@ -56,7 +56,7 @@ function fixture({ save = async value => ({
   const messages = []
   const registrations = []
   const window = element()
-  window.qwenAudioAgentDesktop = {
+  window.sideAudioBotDesktop = {
     async saveSettings(value) { saves.push(value); return save(value) },
     async pauseWakeShortcut() { registrations.push('pause-wake'); return true },
     async resumeWakeShortcut() { registrations.push('resume-wake'); return true },
@@ -92,7 +92,7 @@ function fixture({ save = async value => ({
   runInContext([
     sourceBetween('function renderWakeShortcutStatus(', '// 更新状态由主进程推送'),
     sourceBetween('function updateApplyState()', '\nfunction setBackendStatus('),
-    sourceBetween("form.addEventListener('submit'", '\nwindow.qwenAudioAgentDesktop.loadSettings()'),
+    sourceBetween("form.addEventListener('submit'", '\nwindow.sideAudioBotDesktop.loadSettings()'),
   ].join('\n'), context)
   return { context, saves, messages, registrations }
 }
@@ -184,7 +184,7 @@ test('the desktop picker keeps Skydive visible, searchable and separate from the
     sourceBetween('function backendSetupLabel(', '\nfunction renderBackendConnection('),
     sourceBetween('function renderBackendOptions(', '\nfunction renderBackendRow('),
     sourceBetween('function selectBackend(', "\nbackendPickerTrigger.addEventListener('click'"),
-    sourceBetween('function syncBackendSettings(', '\nwindow.qwenAudioAgentDesktop.onComputerModeChanged'),
+    sourceBetween('function syncBackendSettings(', '\nwindow.sideAudioBotDesktop.onComputerModeChanged'),
   ].join('\n'), ui)
   ui.renderBackendOptions('codex')
   assert.deepEqual(rows.slice(0, 3).map(row => row.id), ['deepseek', COMPUTER_BACKEND, 'none'])

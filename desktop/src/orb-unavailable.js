@@ -6,7 +6,7 @@ if (skin) document.body.dataset.orbSkin = skin
 if (/^#[\da-f]{6}$/i.test(color || '')) document.body.style.setProperty('--orb-skin-color', color)
 
 function openSettings() {
-  window.qwenAudioAgentDesktop.openSettings()
+  window.sideAudioBotDesktop.openSettings()
 }
 
 button.addEventListener('click', openSettings)

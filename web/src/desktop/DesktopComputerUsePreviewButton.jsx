@@ -3,7 +3,7 @@ import { t } from '../i18n.js'
 
 export default function DesktopComputerUsePreviewButton({ showOrb }) {
   const [activity, setActivity] = useState(null)
-  const desktop = window.qwenAudioAgentDesktop
+  const desktop = window.sideAudioBotDesktop
   useEffect(() => {
     if (!desktop?.loadComputerUseActivity) return undefined
     let stale = false

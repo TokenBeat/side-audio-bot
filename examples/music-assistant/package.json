@@ -1,5 +1,5 @@
 {
-  "name": "@qwen-audio-agent/example-music-assistant",
+  "name": "@side-audio-bot/example-music-assistant",
   "version": "0.1.0",
   "private": true,
   "type": "module",

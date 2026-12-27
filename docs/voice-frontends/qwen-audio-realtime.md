@@ -2,7 +2,7 @@
 
 DashScope's Qwen Audio 3.0 and 3.1 Realtime models are purpose-built for
 speech-to-speech conversation. The default is Qwen Audio 3.1 Realtime
-Plus when you install qwen-audio-agent and only set an API key.
+Plus when you install side-audio-bot and only set an API key.
 
 ## Models
 
@@ -35,9 +35,9 @@ One Gateway owns one active model. Switch it from the Desktop settings
 page or from the CLI, then restart the Gateway:
 
 ```bash
-qwenaudio config set --realtime-model qwen-audio-3.1-realtime-flash
+sideaudio config set --realtime-model qwen-audio-3.1-realtime-flash
 # For an installed user background service only:
-qwenaudio gateway restart
+sideaudio gateway restart
 ```
 
 3.1 Plus / Flash reuse the `dashscope` provider and the existing WebSocket event

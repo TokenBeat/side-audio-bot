@@ -103,7 +103,7 @@ export default function App() {
     setDraft('')
   }
   return <main>
-    <header><span className="eyebrow">QWEN AUDIO AGENT · EXAMPLE</span><h1>X-Omni</h1>
+    <header><span className="eyebrow">SIDE AUDIO BOT · EXAMPLE</span><h1>X-Omni</h1>
       <p>看见，交流，持续关注。实时多模态助手参考示例。</p>
       <div className="status"><span className={`dot ${voice.connectionState === 'connected' ? 'online' : ''}`} />
         {voice.connectionState} · {voice.state} · {TRANSPORT === 'webrtc' ? 'WebRTC' : 'WebSocket'}

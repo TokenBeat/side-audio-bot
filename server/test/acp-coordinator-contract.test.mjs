@@ -29,7 +29,7 @@ test('projects Gateway Work into one natural ACP task instruction', () => {
 
   assert.equal(prompt, '继续修改此前讨论的首页')
   assert.doesNotMatch(prompt, /Project Session routing:|Use a project Session/u)
-  assert.doesNotMatch(prompt, /qwen_audio_agent_request|coordination\.v2/u)
+  assert.doesNotMatch(prompt, /side_audio_bot_request|coordination\.v2/u)
   assert.doesNotMatch(prompt, /task_7|owner-one/u)
   assert.doesNotMatch(prompt, /继续改刚才那个页面|current-project|Asia\/Shanghai/u)
   assert.doesNotMatch(prompt, /我们在改首页|标题已调整|称呼用户为老大/u)
@@ -95,7 +95,7 @@ test('coordinator routes distinct goals that benefit from sustained independent 
 
 test('coordinator routing respects backend Session capabilities without fixed tool names', () => {
   assert.match(COORDINATOR_STABLE_INSTRUCTIONS, /Use available capabilities/u)
-  assert.doesNotMatch(COORDINATOR_STABLE_INSTRUCTIONS, /qwen_audio_agent_session_|sessions_spawn/u)
+  assert.doesNotMatch(COORDINATOR_STABLE_INSTRUCTIONS, /side_audio_bot_session_|sessions_spawn/u)
 })
 
 test('coordinator preserves continuity and releases its turn after delegating', () => {
@@ -114,7 +114,7 @@ for (const protocol of ['pi', 'deepseek']) {
     assert.equal(profile.delegation, false)
     assert.ok(instructions.includes(profile.sessionInstructions))
     assert.match(instructions, /Use available capabilities and preserve requested action level/u)
-    assert.match(instructions, /Do not modify qwen-audio-agent unless explicitly requested/u)
+    assert.match(instructions, /Do not modify side-audio-bot unless explicitly requested/u)
     assert.match(instructions, /Recent conversation is reference context, not additional work/u)
     assert.match(instructions, /ordinary text and any supported ACP ContentBlocks/u)
     assert.doesNotMatch(instructions, /Project Session routing:|Use a project Session|After a start or continue action succeeds/u)

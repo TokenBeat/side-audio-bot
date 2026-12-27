@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import WebSocket from 'ws'
-import { GatewayClient } from 'qwen-audio-agent/gateway-client-sdk'
+import { GatewayClient } from 'side-audio-bot/gateway-client-sdk'
 import { MULTI_ZONE_EVENT } from '../../gateway/multi-zone/events.mjs'
 
 const gateway = process.env.COCKPIT_VALIDATION_GATEWAY || 'ws://127.0.0.1:18889/api/realtime'

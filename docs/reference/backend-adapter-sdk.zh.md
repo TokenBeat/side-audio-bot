@@ -1,6 +1,6 @@
 # Backend Adapter SDK
 
-Backend Adapter SDK 用于把非 ACP 办事系统接到 qwen-audio-agent。手机 Agent、硬件
+Backend Adapter SDK 用于把非 ACP 办事系统接到 side-audio-bot。手机 Agent、硬件
 Agent、HTTP 服务或其他任务运行时只需实现统一 `BackendPort`；前台语音、Task 队列、
 权限转述和结果交付不需要修改。
 
@@ -13,7 +13,7 @@ import {
   createBackendAgentHost,
   defineBackendAdapter,
   verifyBackendAdapterConformance,
-} from 'qwen-audio-agent/backend-adapter-sdk'
+} from 'side-audio-bot/backend-adapter-sdk'
 ```
 
 SDK 公开：
@@ -136,8 +136,8 @@ A2A Adapter 将这种投递解析为 `input.status: 'answered'`，而不是 `acc
 ## 接入 Gateway
 
 ```js
-import { createGatewayApplication } from 'qwen-audio-agent/gateway-application'
-import { createBackendAgentHost } from 'qwen-audio-agent/backend-adapter-sdk'
+import { createGatewayApplication } from 'side-audio-bot/gateway-application'
+import { createBackendAgentHost } from 'side-audio-bot/backend-adapter-sdk'
 import { MyBackendAdapter } from './my-backend.mjs'
 
 const agent = createBackendAgentHost(new MyBackendAdapter())

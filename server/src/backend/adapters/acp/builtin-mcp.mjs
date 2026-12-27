@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { computerUseLauncher, unpackedAsarPath } from '../../../../../shared/computer-use-launcher.mjs'
 
-const lifecycleMetadata = Symbol('qwen-audio-agent.builtin-mcp-lifecycle')
+const lifecycleMetadata = Symbol('side-audio-bot.builtin-mcp-lifecycle')
 const APP_AGENT_MARKER = '__open-computer-use-app-agent'
 const APP_AGENT_DISCOVERY_MS = 500
 const APP_AGENT_POLL_MS = 50
@@ -20,8 +20,8 @@ const APP_AGENT_POLL_MS = 50
 export function computerUseMcpServer(env = process.env) {
   const binPath = computerUseLauncher(env)
   if (!binPath) return null
-  const desktopSocket = env.QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
-  const { QWEN_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: desktopNative } = env
+  const desktopSocket = env.SIDE_AUDIO_DESKTOP_COMPUTER_USE_SOCKET
+  const { SIDE_AUDIO_DESKTOP_COMPUTER_USE_NATIVE: desktopNative } = env
   // A desktop-owned Mac Gateway always uses host capture. If it could not
   // start, avoid falling through to the helper's standalone Screen Recording.
   if (desktopNative !== undefined && (!desktopSocket || !desktopNative)) return null
@@ -37,7 +37,7 @@ export function computerUseMcpServer(env = process.env) {
     // backend inherits execPath, so force plain Node semantics.
     env: [
       { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-      ...(desktopSocket ? [{ name: 'QWEN_AUDIO_DESKTOP_COMPUTER_USE_SOCKET', value: desktopSocket }] : []),
+      ...(desktopSocket ? [{ name: 'SIDE_AUDIO_DESKTOP_COMPUTER_USE_SOCKET', value: desktopSocket }] : []),
       ...(desktopNative ? [{ name: 'OPEN_COMPUTER_USE_HOST_CAPTURE_SOCKET', value: desktopSocket }] : []),
     ],
   }

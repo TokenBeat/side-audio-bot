@@ -31,7 +31,7 @@ test('客服写操作只把运行时回执投影给前台', async () => {
     artifacts: [{
       artifactId: 'customer-service-execution-receipt',
       parts: [{ data: {
-        schema: 'qwen-audio-agent/customer-service-execution-receipt@1',
+        schema: 'side-audio-bot/customer-service-execution-receipt@1',
         outcome: 'committed',
         committedCount: 1,
         committedOperations: [{
@@ -69,7 +69,7 @@ test('客服只读结果仍保留后台自然语言结果', async () => {
     artifacts: [{
       artifactId: 'customer-service-execution-receipt',
       parts: [{ data: {
-        schema: 'qwen-audio-agent/customer-service-execution-receipt@1',
+        schema: 'side-audio-bot/customer-service-execution-receipt@1',
         outcome: 'no_change', committedCount: 0, committedOperations: [],
       } }],
     }],

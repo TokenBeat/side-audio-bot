@@ -1,13 +1,13 @@
 # Google Gemini Live
 
-qwen-audio-agent can connect to Google's Gemini Live WebSocket API as a cloud
+side-audio-bot can connect to Google's Gemini Live WebSocket API as a cloud
 voice frontend. Gateway keeps the same frontend tools, memory, reminders, task
 delegation, and backend-Agent orchestration; the provider adapter translates
 Gemini Live's bidirectional stream into the shared Realtime runtime.
 
 ## Configuration
 
-Edit the user configuration file shown by `qwenaudio config`:
+Edit the user configuration file shown by `sideaudio config`:
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=google
@@ -25,7 +25,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 Desktop exposes the same fields under **Voice frontend → Google**, including the model selector.
 Restart a terminal Gateway after editing the file; for an installed service,
-run `qwenaudio gateway restart`.
+run `sideaudio gateway restart`.
 
 `google` identifies the service; the model definition binds to the internal
 `google-live` adapter. Older `google-live` configurations remain readable and

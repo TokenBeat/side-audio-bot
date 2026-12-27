@@ -1,7 +1,7 @@
 # Qwen Audio Realtime
 
 DashScope 的 Qwen Audio 3.0 和 3.1 Realtime 模型，专为语音直通语音的对话而生。
-装好 qwen-audio-agent、只填一个 API Key 时，默认使用 Qwen Audio 3.1 Realtime Plus。
+装好 side-audio-bot、只填一个 API Key 时，默认使用 Qwen Audio 3.1 Realtime Plus。
 
 ## 模型
 
@@ -33,9 +33,9 @@ QWEN_AUDIO_REALTIME_VOICE=
 重启 Gateway 生效：
 
 ```bash
-qwenaudio config set --realtime-model qwen-audio-3.1-realtime-flash
+sideaudio config set --realtime-model qwen-audio-3.1-realtime-flash
 # 以下仅用于已安装的用户后台服务：
-qwenaudio gateway restart
+sideaudio gateway restart
 ```
 
 3.1 Plus / Flash 复用 `dashscope` Provider 和现有 WebSocket 事件协议。已显式配置的 3.0 模型

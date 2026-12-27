@@ -278,7 +278,7 @@ test('projects the keyless Keenable Web Search MCP JSON response', async () => {
   const transports = []
   const provider = createWebSearchProvider({
     webSearchProvider: 'keenable',
-    webSearchMcpUrl: 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+    webSearchMcpUrl: 'https://api.keenable.ai/mcp?keenable_title=side-audio-bot',
     webSearchMcpToken: '',
     webSearchMcpTool: 'search_web_pages',
   }, {
@@ -323,12 +323,12 @@ test('projects the keyless Keenable Web Search MCP JSON response', async () => {
 
   assert.equal(
     transports[0].url.href,
-    'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+    'https://api.keenable.ai/mcp?keenable_title=side-audio-bot',
   )
   // Keyless: the shared User-Agent is the only header, so no Authorization and
   // no credentials saved for another MCP service reach Keenable.
   assert.deepEqual(transports[0].options.requestInit.headers, {
-    'User-Agent': `qwen-audio-agent/${PACKAGE_VERSION}`,
+    'User-Agent': `side-audio-bot/${PACKAGE_VERSION}`,
   })
   assert.deepEqual(calls.find(call => call[0] === 'callTool')[1], {
     name: 'search_web_pages',
@@ -443,7 +443,7 @@ test('factory selects only configured built-in search adapters', () => {
   }).isConfigured(), false)
   const keenable = createWebSearchProvider({
     webSearchProvider: 'keenable',
-    webSearchMcpUrl: 'https://api.keenable.ai/mcp?keenable_title=qwen-audio-agent',
+    webSearchMcpUrl: 'https://api.keenable.ai/mcp?keenable_title=side-audio-bot',
     webSearchMcpToken: '',
     webSearchMcpTool: 'search_web_pages',
   })

@@ -10,8 +10,8 @@ const styles = await Promise.all([
 ])
 const browser = await chromium.launch({
   headless: true,
-  ...(process.env.QWEN_BROWSER_CHANNEL
-    ? { channel: process.env.QWEN_BROWSER_CHANNEL }
+  ...(process.env.SIDE_AUDIO_BROWSER_CHANNEL
+    ? { channel: process.env.SIDE_AUDIO_BROWSER_CHANNEL }
     : {}),
 })
 
@@ -27,7 +27,7 @@ try {
     const page = await browser.newPage({ viewport })
     await page.setContent(`<style>${styles.join('\n')}</style>
       <div class="mobile-runtime"><button class="mobile-disconnect">断开</button><main class="app">
-        <header><div class="brand"><span>V</span><div>qwen-audio-agent</div></div>
+        <header><div class="brand"><span>V</span><div>side-audio-bot</div></div>
           <div class="status"><i></i><span>正在聆听</span></div>
           <button class="voice active" aria-label="关闭麦克风">麦克风</button>
         </header>

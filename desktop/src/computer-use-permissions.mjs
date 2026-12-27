@@ -7,7 +7,7 @@ import { computerUseLauncher } from '../../shared/computer-use-launcher.mjs'
 const run = promisify(execFile)
 
 export function macComputerUseBundle(directory) {
-  return join(directory, 'Qwen Audio Agent.app')
+  return join(directory, 'Side Audio Bot.app')
 }
 
 export function macComputerUseExecutable(directory) {

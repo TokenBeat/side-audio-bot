@@ -6,7 +6,7 @@ Gateway，会复用该实例，否则由应用启动和管理。
 
 ## 首次使用
 
-1. 从[发布页](https://github.com/QwenAudio/qwen-audio-agent/releases/latest)下载安装包并打开应用。
+1. 从[发布页](https://github.com/TokenBeat/side-audio-bot/releases/latest)下载安装包并打开应用。
 2. 在设置向导中为语音输入开启麦克风权限，也可以稍后在系统设置中开启。macOS 还会显示桌面操作可选的屏幕录制和辅助功能权限。
 3. 选择语音服务并填写 API Key 或服务地址。默认的 DashScope 提供百炼 API Key 入口。已有 Gateway 时，可以粘贴地址或连接链接，使用它配置的语音服务与后台 Agent。
 4. 只想语音聊天，可直接点“开始使用”。需要执行任务时再选后台 Agent。打开语音助手说一句“你好”即可开始。可从“设置 → 应用程序 → 打开设置向导”重新进入。
@@ -27,13 +27,13 @@ Gateway，会复用该实例，否则由应用启动和管理。
 操作进度。原生 Open Computer Use 在目标窗口上显示光标。画中画停靠在悬浮球正下方，
 标题栏显示鼠标图标和操作状态，并跟随悬浮球的配色。关闭预览后，后台任务继续运行，
 可通过悬浮球控制条或对话面板标题栏中的预览按钮重新打开。
-从 macOS 菜单栏的 Qwen Audio Agent 图标选择「桌面操作权限…」，可查看两项授权状态。
-在系统设置中为 **Qwen Audio Agent** 开启**屏幕录制**和**辅助功能**。
+从 macOS 菜单栏的 Side Audio Bot 图标选择「桌面操作权限…」，可查看两项授权状态。
+在系统设置中为 **Side Audio Bot** 开启**屏幕录制**和**辅助功能**。
 在引导页点击「开启辅助功能」会直接打开系统辅助功能授权页。
 如果列表中找不到应用，或打开开关后仍提示待授权，可展开帮助，点击「在 Finder 中显示组件」，
 再用系统辅助功能页面的「+」添加新版组件。升级后若旧授权失效，请先移除旧组件条目，
-该条目可能显示为 **Open Computer Use** 或 **Qwen Audio Agent**。
-Qwen Audio Agent 采集目标窗口，同时用于画中画实时预览和 Agent 截图。关闭预览后，Agent 仍可请求截图。
+该条目可能显示为 **Open Computer Use** 或 **Side Audio Bot**。
+Side Audio Bot 采集目标窗口，同时用于画中画实时预览和 Agent 截图。关闭预览后，Agent 仍可请求截图。
 
 ## 后台 Agent 连接
 
@@ -49,7 +49,7 @@ Qwen Audio Agent 采集目标窗口，同时用于画中画实时预览和 Agent
 
 可以从菜单栏或显示快捷键唤醒。macOS 默认快捷键为 `⇧⌘ Space`；
 实际按键可在设置中查看或修改。若启用唤醒词，休眠时麦克风仅供本地关键词检测，
-说“你好千问”即可唤醒。首次启用会下载并校验约 33 MB 的
+说“你好煤球”即可唤醒。首次启用会下载并校验约 33 MB 的
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 模型，之后使用本地缓存；
 检测在桌面客户端独立 Worker 中运行，不上传唤醒词音频。
 

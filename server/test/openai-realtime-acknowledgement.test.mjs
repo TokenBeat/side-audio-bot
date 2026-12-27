@@ -77,7 +77,7 @@ test('OpenAI Realtime waits for the matching tool receipt without treating it as
     type: 'response.created',
     response: {
       id: 'resp_result',
-      metadata: { qwen_audio_request_id: frontend.pendingResponses[0].requestId },
+      metadata: { side_audio_request_id: frontend.pendingResponses[0].requestId },
     },
   })
   frontend.handleProviderEvent({ type: 'conversation.item.done', item })

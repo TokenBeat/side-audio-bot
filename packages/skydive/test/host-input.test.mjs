@@ -50,7 +50,7 @@ test('packaged input checks and requests access in the host, without launching a
   assert.equal(await input.permission(false), 'not-determined')
   assert.equal(await input.permission(true), 'not-determined')
   await assert.rejects(input.execute({ op: 'press', key: 'enter' }, view), {
-    code: 'input_permission_denied', message: /辅助功能.*Qwen Audio Agent/,
+    code: 'input_permission_denied', message: /辅助功能.*Side Audio Bot/,
   })
   assert.deepEqual(posts, [[0], [-1], [0]])
   assert.equal(windows.length, 0)

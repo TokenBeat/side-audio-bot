@@ -9,14 +9,14 @@ import { desktopGatewayEnvironment } from '../src/gateway-process.mjs'
 import { createSettingsStore, SETTINGS_FILE, UI_STATE_FILE } from '../src/settings-store.mjs'
 
 function temporaryRoot(t) {
-  const root = mkdtempSync(join(tmpdir(), 'qwaudio-store-'))
+  const root = mkdtempSync(join(tmpdir(), 'sideaudio-store-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   return root
 }
 
 test('requires an explicit configDir', () => {
   assert.throws(() => createSettingsStore({}), error => {
-    assert.equal(error.code, 'QWAUDIO_GATEWAY_CONFIG_DIR_REQUIRED')
+    assert.equal(error.code, 'SIDEAUDIO_GATEWAY_CONFIG_DIR_REQUIRED')
     return true
   })
 })
@@ -161,10 +161,10 @@ test('the unified form persists Gateway settings and desktop preferences separat
   const gateway = readFileSync(store.path, 'utf8')
   const client = readFileSync(store.clientSettingsPath, 'utf8')
   assert.match(gateway, /QWEN_AUDIO_REALTIME_API_KEY=sk-local/)
-  assert.doesNotMatch(gateway, /ORB_|DESKTOP_|WAKE_|QWEN_AUDIO_AGENT_URL/)
+  assert.doesNotMatch(gateway, /ORB_|DESKTOP_|WAKE_|SIDE_AUDIO_BOT_URL/)
   assert.doesNotMatch(client, /REALTIME_|AGENT_PROTOCOL/)
-  assert.match(client, /QWEN_AUDIO_WAKE_WORD_ENABLED=true/)
-  assert.match(client, /QWEN_AUDIO_AGENT_URL=https:\/\/gateway.example/)
+  assert.match(client, /SIDE_AUDIO_WAKE_WORD_ENABLED=true/)
+  assert.match(client, /SIDE_AUDIO_BOT_URL=https:\/\/gateway.example/)
   assert.deepEqual(createSettingsStore({ ...options, env: {} }).load(), saved)
   if (process.platform !== 'win32') {
     assert.equal(statSync(store.clientSettingsPath).mode & 0o777, 0o600)
@@ -220,21 +220,21 @@ test('Skydive displays the effective endpoint without exposing a fallback creden
 
 test('changing the vision model writes only the shared model and preserves explicit overrides', t => {
   const root = temporaryRoot(t)
-  const env = { QWEN_AUDIO_COMPUTER_MODEL: 'from-shell' }
+  const env = { SIDE_AUDIO_COMPUTER_MODEL: 'from-shell' }
   const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
-  const legacy = 'QWEN_AUDIO_COMPUTER_FAST_MODEL=legacy\nQWEN_AUDIO_COMPUTER_SLOW_MODEL=review\nQWEN_AUDIO_COMPUTER_FAST_FRAMES=7\n'
+  const legacy = 'SIDE_AUDIO_COMPUTER_FAST_MODEL=legacy\nSIDE_AUDIO_COMPUTER_SLOW_MODEL=review\nSIDE_AUDIO_COMPUTER_FAST_FRAMES=7\n'
   writeFileSync(store.path, legacy)
   const view = publicComputerSettings(store.load())
   assert.equal(view.computerModel, 'legacy')
   assert.equal(view.computerSlowModel, undefined)
   assert.equal(view.computerFastFrames, undefined)
-  assert.equal(desktopGatewayEnvironment({ env, configured: parseEnv(legacy) }).QWEN_AUDIO_COMPUTER_MODEL, 'legacy')
+  assert.equal(desktopGatewayEnvironment({ env, configured: parseEnv(legacy) }).SIDE_AUDIO_COMPUTER_MODEL, 'legacy')
   assert.equal(readFileSync(store.path, 'utf8'), legacy)
   store.save({ computerModel: 'vision' })
   assert.deepEqual({ ...parseEnv(readFileSync(store.path, 'utf8')) }, {
-    QWEN_AUDIO_COMPUTER_MODEL: 'vision', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'review', QWEN_AUDIO_COMPUTER_FAST_FRAMES: '7',
+    SIDE_AUDIO_COMPUTER_MODEL: 'vision', SIDE_AUDIO_COMPUTER_SLOW_MODEL: 'review', SIDE_AUDIO_COMPUTER_FAST_FRAMES: '7',
   })
-  assert.equal(env.QWEN_AUDIO_COMPUTER_MODEL, 'vision')
+  assert.equal(env.SIDE_AUDIO_COMPUTER_MODEL, 'vision')
   assert.equal(store.load().computerSlowModel, 'review')
   assert.throws(() => store.preview({ computerModel: ' ' }), /视觉模型/)
 })
@@ -245,13 +245,13 @@ test('choosing a vision model never pins the review model or frame counts', t =>
   assert.equal(publicComputerSettings(store.load()).computerModel, 'deepseek-v4.1-flash-1214')
   store.save({ computerModel: 'vision-1' })
   store.save({ computerModel: 'vision-2' })
-  assert.deepEqual({ ...parseEnv(readFileSync(store.path, 'utf8')) }, { QWEN_AUDIO_COMPUTER_MODEL: 'vision-2' })
+  assert.deepEqual({ ...parseEnv(readFileSync(store.path, 'utf8')) }, { SIDE_AUDIO_COMPUTER_MODEL: 'vision-2' })
 })
 
 test('computer settings persist independently of backend and do not copy the launch secret', t => {
   const root = temporaryRoot(t)
-  const env = { QWEN_AUDIO_COMPUTER_API_KEY: 'test-only', QWEN_AUDIO_COMPUTER_BASE_URL: 'https://example.test/v1',
-    QWEN_AUDIO_COMPUTER_FAST_MODEL: 'fast', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'slow' }
+  const env = { SIDE_AUDIO_COMPUTER_API_KEY: 'test-only', SIDE_AUDIO_COMPUTER_BASE_URL: 'https://example.test/v1',
+    SIDE_AUDIO_COMPUTER_FAST_MODEL: 'fast', SIDE_AUDIO_COMPUTER_SLOW_MODEL: 'slow' }
   const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
   const view = publicComputerSettings(store.load())
   assert.equal(view.computerKeyConfigured, true)
@@ -265,7 +265,7 @@ test('computer settings persist independently of backend and do not copy the lau
   assert.equal(stored.computerFastFrames, 4)
   assert.equal(stored.computerSlowFrames, 12)
   assert.equal(stored.computerSlowModel, 'review')
-  assert.equal(env.QWEN_AUDIO_COMPUTER_SLOW_FRAMES, '12')
+  assert.equal(env.SIDE_AUDIO_COMPUTER_SLOW_FRAMES, '12')
   assert.doesNotMatch(readFileSync(join(root, SETTINGS_FILE), 'utf8'), /test-only|COMPUTER_API_KEY/)
   assert.throws(() => store.preview({ computerFastFrames: 0 }))
   assert.throws(() => store.preview({ computerBaseUrl: 'http://example.test' }))
@@ -274,7 +274,7 @@ test('computer settings persist independently of backend and do not copy the lau
 test('invalid inactive Skydive options cannot block normal startup, backend changes or voice settings', async t => {
   const { validateSkydiveSettings } = await import('../src/backend/desktop-selection.mjs')
   const root = temporaryRoot(t)
-  const env = { QWEN_AUDIO_COMPUTER_FAST_FRAMES: '0', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'review',
+  const env = { SIDE_AUDIO_COMPUTER_FAST_FRAMES: '0', SIDE_AUDIO_COMPUTER_SLOW_MODEL: 'review',
     DASHSCOPE_BASE_URL: 'https://example.test/v1', DASHSCOPE_API_KEY: 'mock' }
   const store = createSettingsStore({ configDir: root, clientDir: join(root, 'client'), env })
   const initial = store.load()

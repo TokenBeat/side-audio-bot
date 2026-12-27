@@ -9,7 +9,7 @@ const inkOps = new Set(['draw_screen', 'annotate_screen', 'explain_screen'])
 // The caller supplies the native function from the process that owns input
 // permission. This module owns its overlay, never the host application's lifetime.
 export function createHostInput({ BrowserWindow, screen, ipcMain, post, onOverlayChange,
-  owner = 'Qwen Audio Agent' }) {
+  owner = 'Side Audio Bot' }) {
   let closed = false, epoch = 0, seq = 0
   let work = Promise.resolve()
   let overlay, loading, rendering, expiry

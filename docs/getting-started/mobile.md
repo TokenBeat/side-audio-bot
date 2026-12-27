@@ -10,7 +10,7 @@ TUI, without importing Realtime Provider or backend-protocol internals.
 
 ## Get Development Builds
 
-Open [GitHub Actions → Mobile](https://github.com/QwenAudio/qwen-audio-agent/actions/workflows/mobile.yml?query=branch%3Amain),
+Open [GitHub Actions → Mobile](https://github.com/TokenBeat/side-audio-bot/actions/workflows/mobile.yml?query=branch%3Amain),
 choose a successful `main` build, and download `mobile-android-debug-apk` under Artifacts.
 Unzip it, transfer the APK to an Android phone, and install it; allow this installation source if prompted.
 Actions downloads generally require signing in to GitHub. Expired artifacts require a new build
@@ -22,11 +22,11 @@ The pairing steps target development builds; prefer App and Gateway builds from 
 
 ## Connect
 
-1. If your phone and computer are on the same trusted Wi-Fi network, run `qwenaudio gateway --lan` on the computer.
-   Across networks, install Tailscale on both devices, join the same tailnet, and run `qwenaudio gateway --tailnet`.
-2. Run `qwenaudio gateway pair` in a second terminal on the computer. Scan the QR code or paste the connection code
+1. If your phone and computer are on the same trusted Wi-Fi network, run `sideaudio gateway --lan` on the computer.
+   Across networks, install Tailscale on both devices, join the same tailnet, and run `sideaudio gateway --tailnet`.
+2. Run `sideaudio gateway pair` in a second terminal on the computer. Scan the QR code or paste the connection code
    into the mobile app. Generate a separate code for each device. If you use your own HTTPS reverse proxy,
-   run `qwenaudio gateway pair --endpoint https://voice.example.com` with your own endpoint.
+   run `sideaudio gateway pair --endpoint https://voice.example.com` with your own endpoint.
 3. Grant microphone access for the first call. Later launches reconnect automatically.
    If another client is active, the app asks before taking over.
 
@@ -34,7 +34,7 @@ LAN pairing codes expire and work only once. The app exchanges the code for a de
 checks the scanned certificate fingerprint when pairing and reconnecting. Direct codes for Tailnet and custom
 HTTPS endpoints already contain a device token. If you used HTTP, update the app and scan a new code.
 
-Run `qwenaudio gateway devices` to list devices and `qwenaudio gateway revoke <device-id>` to revoke access.
+Run `sideaudio gateway devices` to list devices and `sideaudio gateway revoke <device-id>` to revoke access.
 See [Remote Access and Pairing](../operations/remote-access.md) for endpoint setup and troubleshooting.
 
 ## Development builds
@@ -51,8 +51,8 @@ iOS requires full Xcode. Android requires JDK 21 and the Android SDK.
 `mobile:sync` builds the local web assets before syncing the Capacitor projects.
 The mobile app requires HTTPS/WSS for all Gateway connections, including LAN connections.
 
-Bundled web assets use the fixed local origin `capacitor://qwaudio.local` on iOS
-(`iosScheme: "capacitor"`) and `https://qwaudio.local` on Android. WKWebView cannot
+Bundled web assets use the fixed local origin `capacitor://sideaudio.local` on iOS
+(`iosScheme: "capacitor"`) and `https://sideaudio.local` on Android. WKWebView cannot
 register `https` as a custom scheme. The Gateway accepts these local origins only
 for authenticated native devices; opaque `null` and other custom origins remain
 rejected. This local asset scheme does not change the remote transport policy.

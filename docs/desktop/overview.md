@@ -7,7 +7,7 @@ directory is reused; otherwise the app starts and manages one.
 
 ## First Run
 
-1. Download an installer from the [release page](https://github.com/QwenAudio/qwen-audio-agent/releases/latest) and open the app.
+1. Download an installer from the [release page](https://github.com/TokenBeat/side-audio-bot/releases/latest) and open the app.
 2. In the setup guide, allow microphone access for voice input. You can allow it later in System
    Settings. macOS also shows optional Screen Recording and Accessibility permissions for desktop actions.
 3. Select a voice service and enter its API key or service URL. The default DashScope service links to
@@ -33,14 +33,14 @@ On macOS, supported backend sessions can show Computer Use activity when Desktop
 Gateway. Open Computer Use draws the cursor in the target app. The window preview follows the orb
 directly beneath it. Its header uses the selected orb palette and shows a pointer icon and the current
 action. Closing it keeps the task running. Reopen it from the orb controls or the conversation header.
-Choose **Computer Use Permissions…** from the Qwen Audio Agent menu bar icon to check both permissions.
-In System Settings, grant **Screen Recording** and **Accessibility** to **Qwen Audio Agent**.
+Choose **Computer Use Permissions…** from the Side Audio Bot menu bar icon to check both permissions.
+In System Settings, grant **Screen Recording** and **Accessibility** to **Side Audio Bot**.
 Click **Enable Accessibility** in the setup guide to open the system Accessibility pane directly.
 If the app is missing from the list or still reports that permission is missing after you turn the switch on,
 expand the troubleshooting section and use **Show component in Finder** to locate the component.
 Add it using **+** in the system pane. For a stale grant after an upgrade, first remove the old component
-entry, which may appear as **Open Computer Use** or **Qwen Audio Agent**.
-Qwen Audio Agent captures the target window for both the live preview and
+entry, which may appear as **Open Computer Use** or **Side Audio Bot**.
+Side Audio Bot captures the target window for both the live preview and
 the agent’s screenshots. The agent can request a screenshot while the preview is closed.
 
 ## Backend Agent Connection
@@ -59,7 +59,7 @@ and pending announcements continue after waking.
 
 Wake it from the menu bar or show shortcut. The macOS default is `⇧⌘ Space`; view or change the
 actual binding in Settings. If wake-word detection is enabled, the microphone is used only for local
-keyword detection during sleep. Say “你好千问” to wake it. The first enable downloads and verifies
+keyword detection during sleep. Say “你好煤球” to wake it. The first enable downloads and verifies
 an approximately 33 MB [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) model, then reuses its cache.
 Detection runs in an isolated Desktop worker; wake-word audio is not uploaded.
 

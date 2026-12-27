@@ -276,9 +276,9 @@ function inspectAdapter(spec, env, find) {
   if (!spec.adapterCommand) {
     return { ready: true, source: spec.integration }
   }
-  // 桌面版（QWEN_AUDIO_AGENT_DESKTOP_INSTALLED_ONLY）运行时禁止 npx
+  // 桌面版（SIDE_AUDIO_BOT_DESKTOP_INSTALLED_ONLY）运行时禁止 npx
   // 按需回退，检测口径必须与之一致，只认已安装的 Adapter。
-  const installedOnly = clean(env.QWEN_AUDIO_AGENT_DESKTOP_INSTALLED_ONLY) === '1'
+  const installedOnly = clean(env.SIDE_AUDIO_BOT_DESKTOP_INSTALLED_ONLY) === '1'
   const runtime = clean(
     env[spec.adapterRuntimeEnvironment] || 'auto',
   ).toLowerCase()
@@ -347,15 +347,15 @@ function inspectBackend(id, {
   if (spec.integration === 'llm') {
     const apiKey = clean(
       backendVoiceReuse(id, env)?.apiKey
-      || env.QWEN_AUDIO_AGENT_LLM_API_KEY
+      || env.SIDE_AUDIO_BOT_LLM_API_KEY
       || env.DASHSCOPE_API_KEY
       || env.OPENAI_API_KEY,
     )
-    const model = clean(env.QWEN_AUDIO_AGENT_BACKEND_MODEL)
+    const model = clean(env.SIDE_AUDIO_BOT_BACKEND_MODEL)
     const issues = [
-      ...(!apiKey ? ['请设置 QWEN_AUDIO_AGENT_LLM_API_KEY（或 DASHSCOPE_API_KEY / OPENAI_API_KEY）'] : []),
+      ...(!apiKey ? ['请设置 SIDE_AUDIO_BOT_LLM_API_KEY（或 DASHSCOPE_API_KEY / OPENAI_API_KEY）'] : []),
       ...(!model || model.toLowerCase() === 'auto'
-        ? ['请设置 QWEN_AUDIO_AGENT_BACKEND_MODEL']
+        ? ['请设置 SIDE_AUDIO_BOT_BACKEND_MODEL']
         : []),
     ]
     const ready = issues.length === 0
@@ -397,7 +397,7 @@ function inspectBackend(id, {
   const voiceReuse = backendVoiceReuse(id, env)
   const automaticConfiguration = usesAutomaticBackendConfiguration(id, env)
   // 桌面版运行时不做 npx 自动部署，检测同样关闭 managed 回退分支。
-  const installedOnly = clean(env.QWEN_AUDIO_AGENT_DESKTOP_INSTALLED_ONLY) === '1'
+  const installedOnly = clean(env.SIDE_AUDIO_BOT_DESKTOP_INSTALLED_ONLY) === '1'
   let backend = explicitRuntime(id, env, find)
   if (!backend) {
     const path = find(command)
@@ -430,7 +430,7 @@ function inspectBackend(id, {
         }
       } else if (npx) {
         backend.issue = `未找到 ${definition.label}；自动部署需要 `
-          + 'DASHSCOPE_API_KEY 和 QWEN_AUDIO_AGENT_BACKEND_MODEL'
+          + 'DASHSCOPE_API_KEY 和 SIDE_AUDIO_BOT_BACKEND_MODEL'
       }
     }
   }

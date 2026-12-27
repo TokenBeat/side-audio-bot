@@ -32,7 +32,7 @@ polling, or repeating the work locally, and becomes available for another reques
 Sessions keep running; their verified results return through the same coordinator queue for a
 final reply. Sessions do not isolate files, working directories, or external resources.
 
-`QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT_PER_OWNER=1` and `QWEN_AUDIO_AGENT_TASK_MAX_CONCURRENT=1`
+`SIDE_AUDIO_BOT_TASK_MAX_CONCURRENT_PER_OWNER=1` and `SIDE_AUDIO_BOT_TASK_MAX_CONCURRENT=1`
 remain the default task-admission limits, not limits on the number of project Sessions. A directly
 executed task holds its admission slot, including while awaiting input or permission. ACP delegation
 releases that slot after the coordinating turn ends, so the default does not restrict all independent

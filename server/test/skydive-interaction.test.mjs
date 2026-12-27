@@ -23,7 +23,7 @@ test('Skydive loads one fixed policy plus persona and runtime without desktop st
 })
 
 test('Skydive supports a standalone override and falls back only to the packaged Skydive policy', t => {
-  const root = mkdtempSync(join(tmpdir(), 'qwaudio-skydive-prompt-'))
+  const root = mkdtempSync(join(tmpdir(), 'sideaudio-skydive-prompt-'))
   const previous = { root: config.root, frontendPromptDir: config.frontendPromptDir }
   t.after(() => {
     Object.assign(config, previous)
@@ -123,10 +123,10 @@ test('progress is deduplicated within one run and raw errors stay private', t =>
 
 for (const [name, settings, fast, slow] of [
   ['default vision model', {}, 'deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-1214'],
-  ['shared vision model', { QWEN_AUDIO_COMPUTER_MODEL: 'vision' }, 'vision', 'vision'],
-  ['review override', { QWEN_AUDIO_COMPUTER_MODEL: 'vision', QWEN_AUDIO_COMPUTER_SLOW_MODEL: 'review' }, 'vision', 'review'],
-  ['legacy action model', { QWEN_AUDIO_COMPUTER_FAST_MODEL: 'legacy' }, 'legacy', 'legacy'],
-  ['new key takes precedence', { QWEN_AUDIO_COMPUTER_MODEL: 'vision', QWEN_AUDIO_COMPUTER_FAST_MODEL: 'legacy' }, 'vision', 'vision'],
+  ['shared vision model', { SIDE_AUDIO_COMPUTER_MODEL: 'vision' }, 'vision', 'vision'],
+  ['review override', { SIDE_AUDIO_COMPUTER_MODEL: 'vision', SIDE_AUDIO_COMPUTER_SLOW_MODEL: 'review' }, 'vision', 'review'],
+  ['legacy action model', { SIDE_AUDIO_COMPUTER_FAST_MODEL: 'legacy' }, 'legacy', 'legacy'],
+  ['new key takes precedence', { SIDE_AUDIO_COMPUTER_MODEL: 'vision', SIDE_AUDIO_COMPUTER_FAST_MODEL: 'legacy' }, 'vision', 'vision'],
 ]) {
   test('Skydive inference / ' + name, { timeout: 2000 }, async t => {
     const requests = []

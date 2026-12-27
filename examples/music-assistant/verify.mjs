@@ -3,8 +3,8 @@
 // and assert session.ready. Usage: node verify.mjs [ws://host:port]
 const gatewayOrigin = (process.argv[2] || process.env.GATEWAY_URL || 'ws://127.0.0.1:3101').replace(/\/$/, '')
 const url = `${gatewayOrigin}/api/realtime?sessionId=music-assistant-verify-${Date.now()}`
-const headers = process.env.QWEN_AUDIO_GATEWAY_ACCESS_TOKEN
-  ? { Authorization: `Bearer ${process.env.QWEN_AUDIO_GATEWAY_ACCESS_TOKEN}` }
+const headers = process.env.SIDE_AUDIO_GATEWAY_ACCESS_TOKEN
+  ? { Authorization: `Bearer ${process.env.SIDE_AUDIO_GATEWAY_ACCESS_TOKEN}` }
   : undefined
 
 const ws = new WebSocket(url, { headers })

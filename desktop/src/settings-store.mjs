@@ -46,7 +46,7 @@ function requiredConfigDirectory(configDir) {
     const error = new Error(
       'createSettingsStore 需要显式的 configDir：嵌入宿主必须与独立版隔离数据目录',
     )
-    error.code = 'QWAUDIO_GATEWAY_CONFIG_DIR_REQUIRED'
+    error.code = 'SIDEAUDIO_GATEWAY_CONFIG_DIR_REQUIRED'
     throw error
   }
   return resolve(directory)
@@ -127,7 +127,7 @@ export function createSettingsStore({
   const effectiveEnvironment = () => ({ ...mergeRealtimeEnvironment(
     env,
     parseEnv(readTextFile(settingsPath)),
-  ), QWAUDIO_CONFIG_DIR: directory })
+  ), SIDEAUDIO_CONFIG_DIR: directory })
   // Supported models ship with the application; local JSON cannot register
   // models or change the protocol defaults used by this settings store.
   const modelCatalogs = () => BUILTIN_REALTIME_MODEL_CATALOGS

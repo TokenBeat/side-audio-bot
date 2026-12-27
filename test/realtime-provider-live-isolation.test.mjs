@@ -240,7 +240,7 @@ test('DashScope dedicated workspace routing stays provider-scoped', () => {
 })
 
 test('server exposes one active frontend connection without changing backend credentials', t => {
-  const root = mkdtempSync(join(tmpdir(), 'qwaudio-config-isolation-'))
+  const root = mkdtempSync(join(tmpdir(), 'sideaudio-config-isolation-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const source = `
     import { config } from ${JSON.stringify(new URL('../server/src/core/config.mjs', import.meta.url).href)};
@@ -254,12 +254,12 @@ test('server exposes one active frontend connection without changing backend cre
     }));
   `
   const env = { ...process.env,
-    QWAUDIO_CONFIG_DIR: join(root,'config'), QWAUDIO_DATA_DIR: join(root,'data'),
-    QWAUDIO_STATE_DIR: join(root,'state'), QWAUDIO_CACHE_DIR: join(root,'cache'), QWAUDIO_WORKSPACE: join(root,'workspace'),
+    SIDEAUDIO_CONFIG_DIR: join(root,'config'), SIDEAUDIO_DATA_DIR: join(root,'data'),
+    SIDEAUDIO_STATE_DIR: join(root,'state'), SIDEAUDIO_CACHE_DIR: join(root,'cache'), SIDEAUDIO_WORKSPACE: join(root,'workspace'),
     QWEN_AUDIO_REALTIME_PROVIDER: 'stepfun',
     QWEN_AUDIO_REALTIME_API_KEY: 'step-key', QWEN_AUDIO_REALTIME_MODEL: 'stepaudio-3-realtime-preview',
     QWEN_AUDIO_REALTIME_URL: 'wss://frontend.invalid/realtime',
-    QWEN_AUDIO_AGENT_LLM_API_KEY: 'backend-key',
+    SIDE_AUDIO_BOT_LLM_API_KEY: 'backend-key',
     DASHSCOPE_API_KEY: 'dash-key', OPENAI_API_KEY: 'gpt-key', GOOGLE_API_KEY: 'google-key',
   }
   const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module','-e',source], { env, encoding:'utf8' }))

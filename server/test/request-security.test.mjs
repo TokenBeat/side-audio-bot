@@ -138,7 +138,7 @@ test('allows authenticated same-origin LAN browsers without trusting LAN DNS nam
 })
 
 test('allows fixed Android and iOS app origins only for authenticated native devices', () => {
-  for (const origin of ['https://qwaudio.local', 'capacitor://qwaudio.local']) {
+  for (const origin of ['https://sideaudio.local', 'capacitor://sideaudio.local']) {
     const req = {
       headers: {
         host: 'gateway.example.test',
@@ -162,9 +162,9 @@ test('allows fixed Android and iOS app origins only for authenticated native dev
 
 test('rejects opaque and altered native app origins even with a valid device credential', () => {
   for (const origin of [
-    'null', 'capacitor://attacker.example', 'capacitor://qwaudio.local/path',
-    'capacitor://qwaudio.local?query', 'capacitor://qwaudio.local#fragment',
-    'capacitor://user:pass@qwaudio.local', 'capacitor://qwaudio.local:443',
+    'null', 'capacitor://attacker.example', 'capacitor://sideaudio.local/path',
+    'capacitor://sideaudio.local?query', 'capacitor://sideaudio.local#fragment',
+    'capacitor://user:pass@sideaudio.local', 'capacitor://sideaudio.local:443',
   ]) {
     assert.equal(isAllowedOrigin({ headers: { host: 'gateway.example.test', origin } }, {
       authenticatedRemote: true,

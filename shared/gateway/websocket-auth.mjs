@@ -1,6 +1,6 @@
-export const GATEWAY_WEBSOCKET_PROTOCOL = 'qwaudio.gcp.v6'
+export const GATEWAY_WEBSOCKET_PROTOCOL = 'sideaudio.gcp.v6'
 
-const GATEWAY_WEBSOCKET_BEARER_PREFIX = 'qwaudio.bearer.'
+const GATEWAY_WEBSOCKET_BEARER_PREFIX = 'sideaudio.bearer.'
 // Device tokens the Gateway issues are 128-bit base64url, i.e. 22 characters.
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{22,256}$/
 

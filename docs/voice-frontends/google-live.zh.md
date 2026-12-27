@@ -1,12 +1,12 @@
 # Google Gemini Live
 
-qwen-audio-agent 可以把 Google Gemini Live WebSocket API 作为云端语音前台。
+side-audio-bot 可以把 Google Gemini Live WebSocket API 作为云端语音前台。
 Gateway 仍保持同一套前台工具、记忆、提醒、任务委派和后台 Agent 编排；Provider
 Adapter 只把 Gemini Live 的双向流协议转换成项目内统一的 Realtime 运行时。
 
 ## 配置
 
-编辑 `qwenaudio config` 显示的用户配置文件：
+编辑 `sideaudio config` 显示的用户配置文件：
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=google
@@ -23,7 +23,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 | `QWEN_AUDIO_REALTIME_VOICE` | 空 | 使用服务默认音色，或填写 Gemini Live 预置音色名 |
 
 桌面端在 **语音前台 → Google** 下提供相同的配置项，包括模型选择。终端 Gateway 修改文件后需重启；
-若是已安装的后台服务，执行 `qwenaudio gateway restart`。
+若是已安装的后台服务，执行 `sideaudio gateway restart`。
 
 `google` 标识服务，模型定义绑定内部的 `google-live` Adapter。旧 `google-live`
 配置仍可读取，保存后统一为 `google`，不改变 API、模型或凭据。

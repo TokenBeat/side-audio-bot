@@ -5,7 +5,7 @@ GPT-Live 1 负责全双工语音对话。本集成采用 **Client 委派模式**
 
 ## 配置
 
-编辑 `qwenaudio config` 显示的用户配置文件：
+编辑 `sideaudio config` 显示的用户配置文件：
 
 ```dotenv
 QWEN_AUDIO_REALTIME_PROVIDER=openai
@@ -16,7 +16,7 @@ QWEN_AUDIO_REALTIME_VOICE=
 
 # 示例：选择已经安装并完成登录的后台 Agent。
 AGENT_PROTOCOL=qoder
-QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
+SIDE_AUDIO_BOT_BACKEND_PERMISSION_MODE=native
 ```
 
 先选择并配置一个[后台 Agent](../backends/overview.zh.md)。执行委派任务需要后台可用；选择 `none` 时，
@@ -33,7 +33,7 @@ QWEN_AUDIO_AGENT_BACKEND_PERMISSION_MODE=native
 原有的 `GPT_LIVE_1_DELEGATION_MODEL` 配置不再使用。
 
 桌面端选择 **语音前台 → OpenAI → GPT-Live 1** 即可配置。
-终端 Gateway 修改文件后需重启；若是已安装的后台服务，执行 `qwenaudio gateway restart`。
+终端 Gateway 修改文件后需重启；若是已安装的后台服务，执行 `sideaudio gateway restart`。
 
 ### 可选时间参数
 
@@ -78,7 +78,7 @@ Live 连续传输音频与转写片段，不提供 Realtime 风格的轮次边�
 Live 的精简规则保存在 `config/frontend-agent/LIVE_PROMPT.md`，与工具调用式前台的
 `PROMPT.md` 分开维护；两者复用相同的人设、已提供的记忆上下文和运行环境上下文。
 Live 不包含调用其无法使用的前台工具的指令。需要自定义时，在
-`QWEN_AUDIO_AGENT_FRONTEND_PROMPT_DIR` 下放置 `LIVE_PROMPT.md`；缺少此文件时使用内置
+`SIDE_AUDIO_BOT_FRONTEND_PROMPT_DIR` 下放置 `LIVE_PROMPT.md`；缺少此文件时使用内置
 Live 规则，已存在但为空或不可读的文件则报错。
 
 ## 输入与结果回传

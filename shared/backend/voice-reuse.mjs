@@ -11,8 +11,8 @@ import {
   bailianVoiceConnection,
 } from './bailian-reuse.mjs'
 
-export const VOICE_REUSE_ENV = 'QWEN_AUDIO_AGENT_VOICE_REUSE'
-export const VOICE_REUSE_KEY_ENV = 'QWEN_AUDIO_AGENT_BACKEND_REUSE_API_KEY'
+export const VOICE_REUSE_ENV = 'SIDE_AUDIO_BOT_VOICE_REUSE'
+export const VOICE_REUSE_KEY_ENV = 'SIDE_AUDIO_BOT_BACKEND_REUSE_API_KEY'
 
 const chatBackends = ['opencode', 'openclaw', 'hermes', 'qwen', 'kimi', 'minimax', 'deepseek', 'pi', 'codebuddy', 'llm']
 const services = {
@@ -74,7 +74,7 @@ export function backendVoiceConnection(id, settings) {
   }
   if (endpoint.protocol !== 'wss:' || endpoint.port || endpoint.username || endpoint.password
     || !Object.hasOwn(service.modelBaseUrls, endpoint.hostname)) return null
-  const provider = `qwaudio-${voiceProvider}`
+  const provider = `sideaudio-${voiceProvider}`
   return {
     marker, voiceProvider, provider, managedProvider: provider, apiKey,
     label: service.label, models: service.models,
@@ -104,9 +104,9 @@ export function backendVoiceReuse(id, env) {
     || !voiceReusePrerequisitesMet(id, env)) return null
   const connection = backendVoiceConnection(id, {
     ...realtimeSettingsFromEnvironment(env),
-    backendOwnership: env.QWEN_AUDIO_AGENT_BACKEND_OWNERSHIP,
+    backendOwnership: env.SIDE_AUDIO_BOT_BACKEND_OWNERSHIP,
   })
-  const model = String(env.QWEN_AUDIO_AGENT_BACKEND_MODEL || '').trim().replace(/^[^/]+\//, '')
+  const model = String(env.SIDE_AUDIO_BOT_BACKEND_MODEL || '').trim().replace(/^[^/]+\//, '')
   return connection?.marker === marker && model && model.toLowerCase() !== 'auto'
     ? { ...connection, model } : null
 }

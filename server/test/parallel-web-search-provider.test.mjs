@@ -21,7 +21,7 @@ function harness({ env = {}, callResult = result, callStatus = 200, hang = false
   const outputs = []
   let started
   const searching = new Promise(resolve => { started = resolve })
-  const config = resolveWebSearchConfiguration({ QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'parallel', ...env })
+  const config = resolveWebSearchConfiguration({ SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'parallel', ...env })
   const provider = createWebSearchProvider({
     webSearchProvider: config.provider,
     webSearchMcpUrl: config.mcpUrl,
@@ -70,15 +70,15 @@ function harness({ env = {}, callResult = result, callStatus = 200, hang = false
 test('Parallel selection dispatches one anonymous search and delivers bounded cited excerpts to the voice frontend', async () => {
   const kit = harness({ env: {
     DASHSCOPE_API_KEY: 'unrelated-key',
-    QWEN_AUDIO_WEB_SEARCH_MCP_URL: 'https://other.example/mcp',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOKEN: 'other-service-secret',
-    QWEN_AUDIO_WEB_SEARCH_MCP_TOOL: 'other_tool',
+    SIDE_AUDIO_WEB_SEARCH_MCP_URL: 'https://other.example/mcp',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOKEN: 'other-service-secret',
+    SIDE_AUDIO_WEB_SEARCH_MCP_TOOL: 'other_tool',
   } })
   await kit.dispatch()
   assert.equal(kit.runtime.describe().searchProvider.key, 'parallel-mcp')
   for (const request of kit.requests) {
     assert.equal(request.url, endpoint)
-    assert.equal(request.headers.get('user-agent'), `qwen-audio-agent/${PACKAGE_VERSION}`)
+    assert.equal(request.headers.get('user-agent'), `side-audio-bot/${PACKAGE_VERSION}`)
     assert.equal(request.headers.has('authorization'), false)
   }
   const calls = kit.requests.filter(request => request.body?.method === 'tools/call')
@@ -104,7 +104,7 @@ test('text JSON larger than the excerpt budget still yields bounded useful sourc
 })
 
 test('disabled search and hidden web tools make no HTTP request', async () => {
-  for (const options of [{ env: { QWEN_AUDIO_WEB_SEARCH_PROVIDER: 'none' } }, { disabledTools: ['web_search', 'fetch_url'] }]) {
+  for (const options of [{ env: { SIDE_AUDIO_WEB_SEARCH_PROVIDER: 'none' } }, { disabledTools: ['web_search', 'fetch_url'] }]) {
     const kit = harness(options)
     await kit.dispatch()
     assert.equal(kit.requests.length, 0)

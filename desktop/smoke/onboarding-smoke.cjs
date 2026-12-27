@@ -120,7 +120,7 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     },
     'settings-open-assistant': () => { opened = true },
   }
-  for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`qwen-audio-agent:${name}`, handler)
+  for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`side-audio-bot:${name}`, handler)
   const window = new BrowserWindow({
     width: 500, height: 640, show: false,
     webPreferences: { sandbox: true, preload: resolve(__dirname, '../src/preload.cjs') },
@@ -151,7 +151,7 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     assert.equal(await run('document.documentElement.lang'), 'zh-CN')
     assert.equal(await run('document.querySelector("#setup-permissions-title").textContent'), '开启语音对话')
     await waitFor('!document.querySelector("[data-desktop-permission=accessibility]").hidden')
-    assert.equal(await run('document.querySelector("[data-desktop-permission=accessibility] h3").textContent'), '辅助功能 · Qwen Audio Agent')
+    assert.equal(await run('document.querySelector("[data-desktop-permission=accessibility] h3").textContent'), '辅助功能 · Side Audio Bot')
     assert.equal(await run('document.querySelector("#accessibility-recovery").hidden'), true,
       'An existing grant needs no upgrade prompt')
     accessibility = { status: 'not-determined', action: 'settings' }
@@ -170,12 +170,12 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     await waitFor('!document.querySelector("#setup-guide").hidden')
     assert.equal(await run('getComputedStyle(document.body).getPropertyValue("--orb-skin-color").trim()'), '#6b8def')
     const bannerBackground = await run('getComputedStyle(document.querySelector(".setup-banner")).backgroundColor')
-    window.webContents.send('qwen-audio-agent:settings-orb-appearance', { skin: 'test-pet', skinColor: '#ca7048' })
+    window.webContents.send('side-audio-bot:settings-orb-appearance', { skin: 'test-pet', skinColor: '#ca7048' })
     await waitFor('document.body.dataset.orbSkin === "test-pet"')
     assert.notEqual(await run('getComputedStyle(document.querySelector(".setup-banner")).backgroundColor'), bannerBackground)
     await waitFor('!document.querySelector("[data-desktop-permission=microphone] button").hidden')
-    assert.match(await run('document.querySelector("[data-desktop-permission=screen] h3").textContent'), /Screen Recording · Qwen Audio Agent/)
-    assert.equal(await run('document.querySelector("[data-desktop-permission=accessibility] h3").textContent'), 'Accessibility · Qwen Audio Agent')
+    assert.match(await run('document.querySelector("[data-desktop-permission=screen] h3").textContent'), /Screen Recording · Side Audio Bot/)
+    assert.equal(await run('document.querySelector("[data-desktop-permission=accessibility] h3").textContent'), 'Accessibility · Side Audio Bot')
     const accessibilityButton = '[data-desktop-permission=accessibility] button'
     assert.equal(await run(`document.querySelector('${accessibilityButton}').textContent`), 'Enable Accessibility')
     assert.equal(await run('document.querySelector("#accessibility-recovery").hidden'), true)
@@ -502,7 +502,7 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     const installTitle = 'document.querySelector("#backend-install-title").textContent'
     const installDetail = 'document.querySelector("#backend-install-detail").textContent'
     const deepseekBadge = 'document.querySelector(".backend-row.installing .backend-progress")?.textContent'
-    const progress = (phase, extra) => window.webContents.send('qwen-audio-agent:backend-install-progress', {
+    const progress = (phase, extra) => window.webContents.send('side-audio-bot:backend-install-progress', {
       backend: 'deepseek', phase, ...extra,
     })
     const previouslySaved = saves.length
@@ -590,6 +590,6 @@ module.exports = async function onboardingSmoke({ BrowserWindow, ipcMain }) {
     assert.equal(saves.at(-1).agentProtocol, 'deepseek')
   } finally {
     window.destroy()
-    for (const name of Object.keys(handlers)) ipcMain.removeHandler(`qwen-audio-agent:${name}`)
+    for (const name of Object.keys(handlers)) ipcMain.removeHandler(`side-audio-bot:${name}`)
   }
 }

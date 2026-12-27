@@ -1,10 +1,10 @@
 {
-  "appId": "com.qwenaudio.agent",
-  "appName": "Qwen Audio Agent",
+  "appId": "com.sideaudio.agent",
+  "appName": "Side Audio Bot",
   "webDir": "dist",
   "loggingBehavior": "none",
   "server": {
-    "hostname": "qwaudio.local",
+    "hostname": "sideaudio.local",
     "iosScheme": "capacitor",
     "androidScheme": "https"
   },
