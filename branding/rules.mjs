@@ -97,6 +97,14 @@ export const rules = [
 // 必须原样保留的片段（与 REBRAND.md §2.2 的"未替换"清单一一对应）。
 export const keep = [
   /qwen-audio-3\\?\.0-realtime-(?:plus|flash)\b/g, // 含正则里的转义形态 3\.0
+  // 模型 ID 家族通配（2026-12 v0.11.4 事故后补）：qwen-audio-<版本>-… 覆盖 3.0/3.1 realtime、
+  // 3.1 live、4.0 preview 及后续版本。此前只有 3.0 一条专门规则，上游 2.1 新增的
+  // 3.1 Plus/Flash 被 `qwen-audio → side-audio` 规则改成了不存在的模型 ID，
+  // 导致 0.11.4 里 DashScope 默认模型连不上（服务端 1006）。厂商模型 ID 永远不是产品名。
+  /\bqwen-audio-\d+(?:\\?\.\d+)?(?:-[a-z][a-z0-9.-]*)?/g,
+  // 模型品牌显示名：Qwen Audio 3.x …（Plus / Flash / Realtime / Live / Preview）
+  /\bQwen Audio \d+(?:\.\d+)?(?: (?:Realtime|Plus|Flash|Live|Preview))*\b/g,
+  /Qwen Audio Live\b/g, // Qwen Live 服务的显示名（上游 2.2 新增）
   /qwen3(?:\\?\.\d+)?(?:-[a-z0-9.]+)*/g, // qwen3、qwen3.5-omni-plus-realtime、qwen3.7-max…
   /(?<![\w-])Qwen3(?:\.\d+)?(?:[- ][A-Za-z0-9.+/]+)*/g, // Qwen3、Qwen3.5 Omni Plus/Flash、Qwen3-TTS…
   /qwen-(?:plus|flash|max|custom)\b/g,
@@ -112,8 +120,11 @@ export const keep = [
   /Qwen3\.5 Omni (?:Plus|Flash) Realtime/g,
   /QWEN_\(\?:AUDIO\|OMNI\)_REALTIME_VOICE/g, // 测试正则里的厂商变量名
   /voice-frontends\/qwen-omni-realtime/g, // 上游文档站页面 slug（改了会断链）
-  /QWEN_AUDIO_REALTIME_[A-Z0-9_]+/g, // 厂商语音前台配置变量
-  /QWEN_OMNI_REALTIME_[A-Z0-9_]+/g,
+  /qwen-audio-live[\w.-]*/g, // Qwen Live 的模型/适配器标识与文档 slug（上游 2.2 新增），改了会断链或错配
+  /QWEN_AUDIO_REALTIME_/g, // 厂商语音前台配置变量家族。不带 [A-Z0-9_]+ 限制：拼接写法
+  // `'QWEN_AUDIO_REALTIME_' + suffix`（realtime-legacy-environment.mjs）也要整个保留，
+  // 否则旧式按供应商变量（STEPFUN_API_KEY 等）在品牌版里导入不到统一字段
+  /QWEN_OMNI_REALTIME_/g,
   /Qwen Code|qwen-code\b|qwenCode[A-Za-z]*|QWEN_CODE_[A-Z_]*/g, // 第三方 Agent
   // Qwen Code 后端集成自己的凭证/探针标识（指第三方工具本身，不可改）
   /QWEN_API_KEY|QWEN_OAUTH_TOKEN|QWEN_HOME|QWEN_CREDENTIAL_KEYS/g,
