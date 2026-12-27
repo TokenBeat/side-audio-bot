@@ -20,6 +20,8 @@
 
 ## News
 
+- **2026-12-27 · [v0.11.4](https://github.com/TokenBeat/side-audio-bot/releases/tag/v0.11.4)**
+  主要带来新功能：macOS 新增可选的 **Skydive** 后台，支持**用语音操作电脑**；首次启动改为**引导式设置**，新增**浅色主题**与**全局麦克风快捷键**；语音前台与模型选项更多，网页搜索新增预设，后台任务支持**调整与续接**，并有一批稳定性修复。
 - **2026-09-26 · [v0.11.3](https://github.com/TokenBeat/side-audio-bot/releases/tag/v0.11.3)**
   稳定性版本：实时语音**工具结果即时播报**，桌面端对话面板**定位最新消息**，MCP 工具**多页完整发现**，并修复 **Windows 含空格路径**的一系列问题。
 - **2026-09-19 · [v0.11.2](https://github.com/TokenBeat/side-audio-bot/releases/tag/v0.11.2)**

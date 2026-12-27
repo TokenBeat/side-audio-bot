@@ -26,6 +26,8 @@ tells you:
 
 ## News
 
+- **2026-12-27 · [v0.11.4](https://github.com/TokenBeat/side-audio-bot/releases/tag/v0.11.4)**
+  Mainly new features: macOS gains the optional **Skydive** backend for **voice-driven computer control**, plus **guided setup**, a **light theme** and a **global microphone shortcut**; more **voice frontends and models**, new **web search presets**, **task steering and continuation**, and a broad round of stability fixes.
 - **2026-09-26 · [v0.11.3](https://github.com/TokenBeat/side-audio-bot/releases/tag/v0.11.3)**
   Stability release: realtime voice **delivers tool results immediately**, the desktop conversation panel **opens at the latest message**, MCP tool discovery covers **all pages**, and a batch of **Windows paths-with-spaces** issues is fixed.
 - **2026-09-19 · [v0.11.2](https://github.com/TokenBeat/side-audio-bot/releases/tag/v0.11.2)**
