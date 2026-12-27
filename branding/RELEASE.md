@@ -41,7 +41,7 @@ npm run release 0.12.0        # 支持带 v 前缀：npm run release v0.12.0
 0. 版本号与 `branding/config.mjs` 的 `brandVersion` 一致 —— 升版本先改这里（apply 会把
    它盖写到 public 的全部 package.json / package-lock.json，设置页版本号也随之更新）；
 1. 当前在 dev、工作树干净、与 origin/dev 同步（本地领先会自动推送）；
-2. `branding/release-notes/<版本>.md` **存在** —— 双语描述正本，没有就拒绝（可复制 `0.11.0.md` 当模板）；
+2. `branding/release-notes/<版本>.md` **存在** —— 双语描述正本，没有就拒绝（可复制 `0.11.4.md` 当模板）；
 3. `branding/overlay/README.md` 与 `README_ZH.md` 的 News 区**已包含 v<版本>** 条目（`--skip-news` 可跳过此检查）；
 4. 重建并推送 public（brand:publish --push）；
 5. 用本机 git 凭证 dispatch `Public Release` 流水线，打印运行链接。
@@ -56,7 +56,9 @@ npm run release 0.12.0        # 支持带 v 前缀：npm run release v0.12.0
 | `branding/release-notes/<版本>.md` | Release 页描述（双语） | 本地 release 脚本拒绝；直接在 Actions 触发时流水线也会在 gate 阶段失败 |
 | `branding/overlay/README*.md` 的 News 区 | 仓库首页快讯 | release 脚本拒绝（`--skip-news` 可跳过） |
 
-文案结构约定：**先写本版本定位句（"side-audio-bot 首个正式版本，提供…"），再写新增内容**。参考 v0.11.0 的两条。
+文案结构约定：**先写本版本定位句（"v0.11.4 主要带来新功能：…"），再写新增内容**。
+
+双语排版约定（v0.11.4 起）：**中英文分开，不逐句混排** —— 文件分「中文」「English」两大段，中文全文在上、英文全文在下，中间用分隔线隔开，开头放 `[中文](#中文) | [English](#english)` 跳转行。两段的小节、条目、表格一一对应、内容一致，不能一边多一边少。参考 v0.11.4。
 
 ## 漂移检测报了 findings 怎么办
 
